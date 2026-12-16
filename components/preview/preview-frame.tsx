@@ -142,7 +142,7 @@ export function PreviewFrame({
           ref={iframeRef}
           title="Screen preview"
           srcDoc={shell}
-          sandbox="allow-scripts"
+          sandbox="allow-scripts allow-forms"
           onLoad={handleLoad}
           tabIndex={-1}
           aria-hidden="true"
@@ -165,7 +165,7 @@ export function PreviewFrame({
         ref={iframeRef}
         title="Screen preview"
         srcDoc={shell}
-        sandbox="allow-scripts"
+        sandbox="allow-scripts allow-forms"
         onLoad={handleLoad}
         className="absolute top-0 left-0 origin-top-left border-0 bg-white shadow-sm"
         style={{

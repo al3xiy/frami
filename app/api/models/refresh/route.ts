@@ -1,5 +1,6 @@
 import { getApiUser } from "@/lib/session"
-import { refreshModelsForUser } from "@/lib/ai/models"
+import { getRoleAssignments, refreshModelsForUser } from "@/lib/ai/models"
+import { autoAssignBestModels } from "@/lib/ai/auto"
 import { ProviderError } from "@/lib/ai/provider"
 import { jsonError } from "@/lib/http/ndjson"
 
@@ -11,10 +12,20 @@ export async function POST(request: Request) {
   if (!user) return jsonError(401, "Unauthorized", "unauthorized")
   try {
     const result = await refreshModelsForUser(user.id)
+    let assignments = await getRoleAssignments(user.id)
+    if (assignments.generator.length === 0 && result.models.some((m) => m.active)) {
+      try {
+        const auto = await autoAssignBestModels(user.id, { force: false })
+        assignments = auto.assignments
+      } catch {
+        // Keep the refreshed list even if auto-assignment fails.
+      }
+    }
     return Response.json({
       models: result.models,
       fetchedAt: result.fetchedAt,
       baseUrl: result.baseUrl,
+      assignments,
     })
   } catch (err) {
     if (err instanceof ProviderError) {

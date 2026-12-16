@@ -32,9 +32,14 @@ export function providerKeyFor(baseUrl: string): string {
 }
 
 export function getApiKey(): string {
-  const key = process.env.AI_API_KEY
+  // AI_API_KEY is the documented variable; GROQ_API_KEY is accepted as a convenience alias.
+  const key = process.env.AI_API_KEY || process.env.GROQ_API_KEY
   if (!key) throw new MissingAiKeyError()
   return key
+}
+
+export function hasApiKey(): boolean {
+  return Boolean(process.env.AI_API_KEY || process.env.GROQ_API_KEY)
 }
 
 export function createModel(modelId: string, userBaseUrl?: string | null) {

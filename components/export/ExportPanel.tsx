@@ -2,9 +2,9 @@
 
 import { useState } from "react"
 import { toast } from "sonner"
-import { RiCodeSSlashLine, RiDownload2Line, RiFileTextLine, RiSparklingLine } from "@remixicon/react"
+import { RiCodeSSlashLine, RiDownload2Line, RiExternalLinkLine, RiFileTextLine, RiSparklingLine } from "@remixicon/react"
 import type { ProjectItem, ScreenItem } from "@/components/project/types"
-import { buildStandaloneScreenHtml, rewriteLinksForExport } from "@/lib/export/export"
+import { buildStandaloneScreenHtml } from "@/lib/export/export"
 import { Button } from "@/components/ui/button"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Label } from "@/components/ui/label"
@@ -52,11 +52,10 @@ export function ExportPanel({ project, screens }: { project: ProjectItem; screen
       return
     }
     const known = new Set(screens.map((s) => s.slug))
-    const html = rewriteLinksForExport(screen.html, known)
     const doc = buildStandaloneScreenHtml(
       { name: project.name, description: project.description, designSystem: project.designSystem, fidelity: project.fidelity },
-      { ...screen, html },
-      { inlineShared: true }
+      screen,
+      { knownSlugs: known }
     )
     try {
       await navigator.clipboard.writeText(doc)
@@ -115,10 +114,10 @@ export function ExportPanel({ project, screens }: { project: ProjectItem; screen
           <h2 className="font-display text-[26px] font-normal">Download HTML/CSS zip</h2>
         </div>
         <p className="mt-2 text-[13px] text-muted-foreground">
-          One <code className="font-mono text-[12px]">.html</code> per screen, a shared{" "}
-          <code className="font-mono text-[12px]">styles.css</code> (Mockup Kit + design tokens), and an{" "}
-          <code className="font-mono text-[12px]">index.html</code>. Links between screens become real relative
-          links and the export opens offline.
+          Pure standalone <code className="font-mono text-[12px]">.html</code> files — one per artifact, with all
+          CSS inline (design tokens + Mockup Kit + screen CSS) plus an{" "}
+          <code className="font-mono text-[12px]">index.html</code>. Links between files become real relative links,
+          so any downloaded file opens directly in a real browser with no server or build step.
         </p>
         <div className="mt-5 flex flex-wrap items-center gap-3">
           <Button className="btn-electric" onClick={() => void downloadZip()} disabled={downloading || screens.length === 0}>
@@ -126,9 +125,35 @@ export function ExportPanel({ project, screens }: { project: ProjectItem; screen
             {downloading ? "Building zip…" : "Download zip"}
           </Button>
           <span className="text-[12px] text-muted-foreground">
-            {screens.length} screen{screens.length === 1 ? "" : "s"} · all output sanitised
+            {screens.length} HTML file{screens.length === 1 ? "" : "s"} · all output sanitised
           </span>
         </div>
+        {screens.length > 0 && (
+          <div className="mt-5 divide-y divide-border rounded-lg border border-border">
+            {screens.map((screen) => (
+              <div key={screen.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5">
+                <div className="min-w-0">
+                  <div className="truncate text-[13px] text-foreground">{screen.name}</div>
+                  <div className="truncate font-mono text-[10px] text-muted-foreground">{screen.slug}.html</div>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <Button variant="outline" size="sm" asChild>
+                    <a href={`/api/screens/${screen.id}/html`} target="_blank" rel="noreferrer">
+                      <RiExternalLinkLine className="h-3.5 w-3.5" />
+                      View
+                    </a>
+                  </Button>
+                  <Button variant="outline" size="sm" asChild>
+                    <a href={`/api/screens/${screen.id}/html?download=1`} download>
+                      <RiDownload2Line className="h-3.5 w-3.5" />
+                      .html
+                    </a>
+                  </Button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
       </section>
 
       <section className="rounded-xl border border-border bg-card p-6">
@@ -137,10 +162,10 @@ export function ExportPanel({ project, screens }: { project: ProjectItem; screen
           <h2 className="font-display text-[26px] font-normal">Copy single-screen HTML</h2>
         </div>
         <p className="mt-2 text-[13px] text-muted-foreground">
-          Copies a standalone document with the tokens, Mockup Kit and screen CSS inlined.
+          Copies a complete pure HTML document with design tokens, Mockup Kit and screen CSS inlined.
         </p>
         <div className="mt-5 flex flex-col gap-2">
-          <Label>Screen</Label>
+          <Label>HTML file</Label>
           <Select value={selectedScreen} onValueChange={setSelectedScreen} disabled={screens.length === 0}>
             <SelectTrigger className="h-10 w-full">
               <SelectValue placeholder="Choose a screen" />

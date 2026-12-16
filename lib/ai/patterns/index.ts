@@ -2,180 +2,90 @@ export type Pattern = {
   id: string
   keywords: string[]
   title: string
-  html: string
+  blueprint: string
 }
 
+/**
+ * Structural playbooks (not visual templates). They describe professional
+ * composition and interaction beats so the generator doesn't fall back to
+ * sparse, generic layouts — while still inventing a distinct art direction.
+ */
 export const PATTERNS: Pattern[] = [
   {
-    id: "hero",
-    keywords: ["landing", "home", "hero", "marketing", "waitlist", "launch", "agency", "saas", "website"],
-    title: "Marketing hero",
-    html: `<section data-section="hero" class="mk-hero">
-  <div class="mk-container mk-split">
-    <div class="mk-stack">
-      <span class="mk-eyebrow">For growing teams</span>
-      <h1>Invoices reconciled before your coffee cools.</h1>
-      <p class="mk-lede">LedgerLane matches M-Pesa payments to invoices automatically, so finance teams close the month without spreadsheets.</p>
-      <div class="mk-row">
-        <a class="mk-btn mk-btn-primary mk-btn-lg" data-link="signup">Start free trial</a>
-        <a class="mk-btn mk-btn-ghost" data-link="pricing">See pricing</a>
-      </div>
-    </div>
-    <div data-placeholder="image 4:3"></div>
-  </div>
-</section>`,
+    id: "landing",
+    keywords: ["landing", "home", "homepage", "marketing", "waitlist", "launch", "agency", "saas", "website", "hero"],
+    title: "Landing page composition",
+    blueprint: `LANDING PAGE BLUEPRINT
+- Sticky refined navigation: wordmark + 3–4 links + primary CTA; working mobile menu.
+- Hero: asymmetric or split composition (6/6 or 7/5), oversized display headline (clamp 3rem–5.5rem, tight leading), specific promise (not generic), supporting copy < 60ch, primary + secondary CTA, proof strip (logos/metrics/avatars) and a bespoke visual: CSS/SVG product preview (browser or phone frame, mini dashboard, cards, chart) — never an empty grey box.
+- Follow with 4–6 intentional sections with varied rhythm, not identical card rows: alternating split feature blocks, a bento grid with one oversized tile, a horizontal steps/timeline strip (numbered only if truly sequential), a testimonial with real names and roles, pricing with monthly/annual toggle, FAQ accordion, final CTA band, rich multi-column footer.
+- Backgrounds: subtle layered gradients, grid/paper texture, soft colour glows or geometric SVG; one memorable visual moment.
+- Functional: nav links scroll or switch views, CTAs open a signup/demo modal or move to a form View, pricing toggle updates prices, FAQ accordion, mobile menu, form validates inline and shows success state.`
+  },
+  {
+    id: "app-shell",
+    keywords: ["dashboard", "admin", "portal", "system", "management", "analytics", "overview", "metrics", "report", "workspace", "crm", "hr", "leave"],
+    title: "App shell & dashboard",
+    blueprint: `APP SHELL / DASHBOARD BLUEPRINT
+- Use a real application shell: fixed sidebar (220–260px) with wordmark, grouped nav with icons/sections, active state, user card at bottom; topbar with page context, search input, quick action button, notification bell and avatar menu; main content area with max-width and generous padding. Collapse sidebar into a top bar / horizontal nav under 900px.
+- Page header: clear title + short supporting line + primary action button (not a floating empty form).
+- Content rhythm: KPI stat cards with trend/sparklines; a main chart panel (SVG area/bar/donut with labels and legends); a data table with search, filter chips/tabs, status badges, avatars, row actions and pagination; a side panel for recent activity / upcoming tasks / progress; secondary cards with purposeful unequal sizes.
+- Forms live inside this shell on their own View: use a split layout — main form card with 2-column grid of labelled fields, grouped sections and helper text; right aside with live summary, progress/stepper, policy info or preview. Never leave a lonely narrow form floating in empty space.
+- Functional: sidebar/nav switches views or filters sections, search filters table rows live, filter tabs work, add/edit modals open and update in-memory data, toggles/checkboxes update state, row actions work, forms validate and show success states, mobile nav toggles.`
+  },
+  {
+    id: "form",
+    keywords: ["form", "settings", "profile", "preferences", "account", "signup", "sign in", "login", "register", "checkout", "leave", "request", "apply", "create"],
+    title: "Form / request flow",
+    blueprint: `FORM / REQUEST FLOW BLUEPRINT
+- Never render a single-column bare form on an empty page. Build a composed split layout: header with page title + back link; main content (about 62%) with a progress stepper when multi-step, a card containing fields grouped in a 2-column responsive grid (full-width for long inputs/textareas), clear labels above fields, hints, inline validation messages and a total/computed summary row; right aside (about 38%) with a contextual card: live preview/summary, balance/price breakdown, policy notes, reviewer/approver info or helpful checklist.
+- Inputs must feel product-grade: comfortable 44–48px height, subtle surface contrast, clean borders, focus glow, date/select styling, segmented/radio cards where appropriate, upload/dropzone visuals, calculated badges/chips.
+- Actions: Back/Continue or Cancel/Save buttons in a clear footer row; primary action validates inline, shows loading briefly then moves to a designed confirmation View with a check mark/illustration, summary of entered data and next actions. Keep state across Back/Continue.
+- Functional: all inputs editable, computed fields (e.g., total days, price, discount) update live, selects/radios work, validation errors appear/clear, submit/continue transitions views, back returns with data intact.`
   },
   {
     id: "pricing",
-    keywords: ["pricing", "plans", "subscription", "tiers", "billing"],
-    title: "Pricing tiers",
-    html: `<section data-section="pricing" class="mk-section">
-  <div class="mk-container">
-    <div class="mk-center mk-stack-sm" style="margin-bottom: 44px">
-      <span class="mk-overline">Pricing</span>
-      <h2>Simple plans that grow with you</h2>
-      <p>All plans include unlimited projects and client review links.</p>
-    </div>
-    <div class="mk-pricing">
-      <div class="mk-price-card">
-        <span class="mk-badge">Starter</span>
-        <div class="mk-price">KES 0<span>/month</span></div>
-        <ul class="mk-list mk-list-check">
-          <li>2 active projects</li>
-          <li>Client share links</li>
-          <li>HTML export</li>
-        </ul>
-        <a class="mk-btn" data-link="signup">Get started</a>
-      </div>
-      <div class="mk-price-card is-featured">
-        <span class="mk-badge mk-badge-primary">Studio</span>
-        <div class="mk-price">KES 2,500<span>/month</span></div>
-        <ul class="mk-list mk-list-check">
-          <li>Unlimited projects</li>
-          <li>Flows and handoff specs</li>
-          <li>Client approvals</li>
-        </ul>
-        <a class="mk-btn mk-btn-primary" data-link="signup">Start free trial</a>
-      </div>
-      <div class="mk-price-card">
-        <span class="mk-badge">Agency</span>
-        <div class="mk-price">KES 7,500<span>/month</span></div>
-        <ul class="mk-list mk-list-check">
-          <li>Team workspaces</li>
-          <li>Custom design systems</li>
-          <li>Priority support</li>
-        </ul>
-        <a class="mk-btn" data-link="signup">Talk to sales</a>
-      </div>
-    </div>
-  </div>
-</section>`,
+    keywords: ["pricing", "plans", "subscription", "tiers", "billing", "comparison"],
+    title: "Pricing section",
+    blueprint: `PRICING BLUEPRINT
+- Heading + monthly/annual segmented toggle that actually updates prices and billing copy.
+- 3 plans with one clearly featured (accent border/raised surface/badge), plan name, short positioning line, large price, billing note, feature list with check icons, clear CTA per plan; keep cards aligned and scannable.
+- Optional feature comparison table and pricing FAQ accordion; CTA opens signup/demo modal with chosen plan pre-filled.`
   },
   {
-    id: "dashboard",
-    keywords: ["dashboard", "analytics", "overview", "metrics", "admin", "report"],
-    title: "Dashboard shell",
-    html: `<section data-section="dashboard-shell" class="mk-section-sm">
-  <div class="mk-sidebar-layout">
-    <aside class="mk-sidebar">
-      <a class="mk-brand" data-link="dashboard"><span class="mk-brand-mark">N</span>NovaPay</a>
-      <nav class="mk-sidebar-nav" aria-label="Primary">
-        <a class="is-active" data-link="dashboard">Overview</a>
-        <a data-link="payments">Payments</a>
-        <a data-link="customers">Customers</a>
-        <a data-link="settings">Settings</a>
-      </nav>
-    </aside>
-    <div style="padding: 28px 32px">
-      <div class="mk-row-between" style="margin-bottom: 24px">
-        <div><span class="mk-overline">Overview</span><h2 style="margin: 4px 0 0">Good morning, Wanjiru</h2></div>
-        <a class="mk-btn mk-btn-primary mk-btn-sm" data-link="payments">New payout</a>
-      </div>
-      <div class="mk-grid-4" style="margin-bottom: 24px">
-        <div class="mk-stat"><div class="mk-stat-label">Volume today</div><div class="mk-stat-value">KES 482k</div><div class="mk-stat-trend">+12.4% vs yesterday</div></div>
-        <div class="mk-stat"><div class="mk-stat-label">Successful</div><div class="mk-stat-value">1,284</div><div class="mk-stat-trend">98.2% success rate</div></div>
-        <div class="mk-stat"><div class="mk-stat-label">Pending</div><div class="mk-stat-value">37</div></div>
-        <div class="mk-stat"><div class="mk-stat-label">Avg. settlement</div><div class="mk-stat-value">4.2s</div></div>
-      </div>
-      <div class="mk-card"><h3>Recent transactions</h3><div class="mk-table-wrap" style="margin-top: 16px"><table class="mk-table"><thead><tr><th>Customer</th><th>Channel</th><th>Amount</th><th>Status</th></tr></thead><tbody><tr><td>Grace Muthoni</td><td>M-Pesa</td><td>KES 12,400</td><td><span class="mk-badge mk-badge-primary">Paid</span></td></tr><tr><td>Brian Ochieng</td><td>Card</td><td>KES 8,950</td><td><span class="mk-badge mk-badge-primary">Paid</span></td></tr><tr><td>Faith Njeri</td><td>M-Pesa</td><td>KES 3,200</td><td><span class="mk-badge">Pending</span></td></tr></tbody></table></div></div>
-    </div>
-  </div>
-</section>`,
+    id: "onboarding",
+    keywords: ["onboarding", "steps", "setup", "wizard", "verify", "kyc", "next steps", "progress"],
+    title: "Onboarding / wizard",
+    blueprint: `ONBOARDING / WIZARD BLUEPRINT
+- Show a horizontal or vertical stepper with completed/current/upcoming states; page title explains the current step and why it matters.
+- Main card contains the step's form in a logical grid with inline hints/validation; aside shows progress, estimated time, what's next or a summary preview.
+- Next validates and advances (updating stepper + summary), Back preserves state; final step shows a designed success state with summary and primary next action.`
   },
   {
     id: "data-table",
-    keywords: ["table", "list", "records", "transactions", "invoices", "payments", "customers", "inventory"],
-    title: "Data table",
-    html: `<section data-section="records-table" class="mk-section-sm">
-  <div class="mk-container mk-stack">
-    <div class="mk-row-between">
-      <div><span class="mk-overline">Operations</span><h2 style="margin: 4px 0 0">Invoices</h2></div>
-      <div class="mk-row"><input class="mk-input" style="width: 220px" placeholder="Search invoices" aria-label="Search invoices" /><button class="mk-btn mk-btn-primary mk-btn-sm" type="button">New invoice</button></div>
-    </div>
-    <div class="mk-table-wrap">
-      <table class="mk-table">
-        <thead><tr><th>Invoice</th><th>Client</th><th>Issued</th><th>Amount</th><th>Status</th></tr></thead>
-        <tbody>
-          <tr><td>INV-2041</td><td>Savannah Logistics</td><td>14 May 2026</td><td>KES 84,000</td><td><span class="mk-badge mk-badge-primary">Paid</span></td></tr>
-          <tr><td>INV-2040</td><td>Kijani Foods</td><td>13 May 2026</td><td>KES 46,500</td><td><span class="mk-badge">Awaiting payment</span></td></tr>
-          <tr><td>INV-2039</td><td>Mara Studio</td><td>11 May 2026</td><td>KES 120,000</td><td><span class="mk-badge mk-badge-primary">Paid</span></td></tr>
-          <tr><td>INV-2038</td><td>Rift Coffee Co.</td><td>09 May 2026</td><td>KES 31,200</td><td><span class="mk-badge">Overdue</span></td></tr>
-        </tbody>
-      </table>
-    </div>
-  </div>
-</section>`,
-  },
-  {
-    id: "settings-form",
-    keywords: ["settings", "form", "profile", "preferences", "account", "onboarding", "signup", "sign in", "login", "register", "checkout"],
-    title: "Settings / form",
-    html: `<section data-section="settings-form" class="mk-section">
-  <div class="mk-container mk-narrow mk-stack">
-    <div><span class="mk-overline">Workspace</span><h2 style="margin: 4px 0 0">Business details</h2><p>These details appear on invoices and payment receipts.</p></div>
-    <div class="mk-card mk-stack">
-      <div class="mk-grid-2">
-        <div class="mk-field"><label for="biz-name">Business name</label><input id="biz-name" class="mk-input" value="Kijani Foods Ltd" /></div>
-        <div class="mk-field"><label for="biz-phone">M-Pesa till</label><input id="biz-phone" class="mk-input" value="5123456" /></div>
-      </div>
-      <div class="mk-field"><label for="biz-email">Billing email</label><input id="biz-email" class="mk-input" value="accounts@kijanifoods.co.ke" /><span class="mk-hint">Receipts are sent here automatically.</span></div>
-      <div class="mk-field"><label for="biz-note">Customer note</label><textarea id="biz-note" class="mk-input">Thank you for your business. Payments reconcile within 5 minutes.</textarea></div>
-    </div>
-    <div class="mk-row-between"><span class="mk-muted mk-small">Last updated 2 minutes ago</span><button class="mk-btn mk-btn-primary" type="button">Save changes</button></div>
-  </div>
-</section>`,
+    keywords: ["table", "list", "records", "transactions", "invoices", "payments", "customers", "inventory", "employees", "students"],
+    title: "Data table / records",
+    blueprint: `DATA TABLE BLUEPRINT
+- Header row with title, count, search field, filter tabs/selects, primary "Add" action.
+- Table inside a refined surface with column headers, realistic rows, avatars/status badges, numeric alignment, hover state, row action menu (working dropdown), selection checkboxes with bulk action bar, pagination/footer count.
+- Search + filters actually filter rows; sorting indicators work; clicking row or action opens a detail drawer/modal; add action opens a validated modal that appends a row; empty state with illustration and reset action when filters return nothing.`
   },
   {
     id: "empty-state",
-    keywords: ["empty", "no results", "zero", "first run", "get started", "welcome"],
+    keywords: ["empty", "no results", "zero", "first run", "welcome"],
     title: "Empty state",
-    html: `<section data-section="empty-state" class="mk-section">
-  <div class="mk-container mk-narrow mk-center mk-stack">
-    <div class="mk-card mk-stack" style="align-items: center; padding: 56px 32px">
-      <span class="mk-badge">No projects yet</span>
-      <h2>Start with your first client mockup</h2>
-      <p>Describe the page you have in mind and share it with your client for feedback.</p>
-      <button class="mk-btn mk-btn-primary" type="button">Create a screen</button>
-    </div>
-  </div>
-</section>`,
+    blueprint: `EMPTY STATE BLUEPRINT
+- Compose within the real page shell, not a floating box: show a simple custom SVG line illustration or geometric composition, clear title explaining what appears here, one helpful sentence, primary action button (opens modal / switches view) and optional secondary link.`
   },
   {
-    id: "onboarding-step",
-    keywords: ["onboarding", "steps", "setup", "wizard", "verify", "kyc", "next steps", "progress"],
-    title: "Onboarding steps",
-    html: `<section data-section="onboarding-steps" class="mk-section">
-  <div class="mk-container mk-narrow mk-stack">
-    <div class="mk-row-between"><span class="mk-overline">Step 2 of 3</span><span class="mk-badge mk-badge-primary">Almost there</span></div>
-    <div class="mk-progress"><span style="width: 66%"></span></div>
-    <h2>Verify your business</h2>
-    <div class="mk-timeline">
-      <div class="mk-timeline-item"><span class="mk-step-number">1</span><div><h4>Business details</h4><p>Added your trading name and M-Pesa till.</p></div></div>
-      <div class="mk-timeline-item"><span class="mk-step-number">2</span><div><h4>Documents</h4><p>Upload your KRA PIN certificate and business permit.</p><div class="mk-row" style="margin-top: 10px"><button class="mk-btn mk-btn-sm" type="button">Upload documents</button></div></div></div>
-      <div class="mk-timeline-item"><span class="mk-step-number">3</span><div><h4>Go live</h4><p>Enable payouts and share your payment link.</p></div></div>
-    </div>
-  </div>
-</section>`,
+    id: "workflow",
+    keywords: ["workflow", "flow", "booking", "journey", "multi-step", "system", "booking", "reservation"],
+    title: "Multi-view workflow artifact",
+    blueprint: `WORKFLOW / SYSTEM ARTIFACT BLUEPRINT
+- ONE HTML file with every view as <section data-section="view-slug" data-view="slug" hidden-ish>; a data-goto="slug" router toggles views, updates active nav/step indicators and scrolls to top. Shared JS state object holds user choices across views.
+- Give each view strong composition: view 1 landing/marketing (hero + services/options with working select buttons + primary CTA), view 2 browse/select (filterable cards/list with selection state + continue), view 3 schedule/details (form with inputs, date/time chips, validation, live summary), view 4 review/confirmation (summary of choices, reference number, next actions, "Start over" resets state).
+- Persistent top nav / progress bar across views; Back/Continue controls; success view reflects entered data; all buttons, filters, selects, forms and modals work. A shell/sidebar works well for internal steps.
+- Use consistent tokens, varied yet rhythmic layouts and bespoke visuals (CSS/SVG previews, maps/calendar tiles, avatar stacks, status badges).`
   },
 ]
 

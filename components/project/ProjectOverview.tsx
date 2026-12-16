@@ -43,7 +43,7 @@ import {
 } from "@/components/ui/dropdown-menu"
 
 const TABS = [
-  { value: "screens", label: "Screens" },
+  { value: "screens", label: "HTML files" },
   { value: "flows", label: "Flows" },
   { value: "design", label: "Design system" },
   { value: "share", label: "Share" },
@@ -73,6 +73,11 @@ export function ProjectOverview({
 }) {
   const router = useRouter()
   const [tab, setTab] = useState(initialTab)
+  const [lastInitialTab, setLastInitialTab] = useState(initialTab)
+  if (initialTab !== lastInitialTab) {
+    setLastInitialTab(initialTab)
+    setTab(initialTab)
+  }
   const [editOpen, setEditOpen] = useState(false)
   const [name, setName] = useState(project.name)
   const [description, setDescription] = useState(project.description ?? "")

@@ -20,18 +20,17 @@ test("flows, code apply, versions and design system", async ({ page }) => {
   await page.getByRole("button", { name: "Create project" }).click()
   await expect(page).toHaveURL(/\/app\/p\/[0-9a-f-]+/)
 
-  // Plan a workflow and generate the screens one at a time.
+  // Generate a single functional workflow artifact from the Flows tab.
   await page.getByRole("tab", { name: "Flows" }).click()
   await page
-    .getByPlaceholder(/signup, onboarding, dashboard/i)
-    .fill("signup, onboarding, dashboard for a Nairobi salon booking service")
-  await page.getByRole("button", { name: "Plan & generate" }).click()
-  await expect(page.getByText(/Generating \d of \d|Finishing|Stopped at/i)).toBeVisible({ timeout: 30_000 })
-  await expect(page.getByText(/Generated \d+ screens?/i)).toBeVisible({ timeout: 90_000 })
+    .getByPlaceholder(/working booking workflow/i)
+    .fill("A salon booking workflow: welcome, signup, choose service, confirmation")
+  await page.getByRole("button", { name: "Generate workflow" }).click()
+  await expect(page.getByText("Workflow artifact generated")).toBeVisible({ timeout: 90_000 })
 
   // Flow canvas has the generated screens and play mode works.
   await expect(page.locator(".react-flow")).toBeVisible({ timeout: 30_000 })
-  await expect(page.getByText("Plan a workflow")).toBeVisible()
+  await expect(page.getByText("Generate a workflow artifact")).toBeVisible()
   await page.getByRole("button", { name: "Play flow" }).click()
   await expect(page.getByRole("button", { name: "Restart" })).toBeVisible()
   await expect(page.getByText("Close")).toBeVisible()
@@ -45,7 +44,7 @@ test("flows, code apply, versions and design system", async ({ page }) => {
   await page.waitForTimeout(1200)
 
   // Editor: code tab apply and versions restore.
-  await page.getByRole("tab", { name: "Screens" }).click()
+  await page.getByRole("tab", { name: "HTML files" }).click()
   await page.getByRole("link", { name: "Edit" }).first().click()
   await expect(page).toHaveURL(/\/s\/[0-9a-f-]+/)
   await expect(page.locator("iframe[title='Screen preview']")).toBeVisible()

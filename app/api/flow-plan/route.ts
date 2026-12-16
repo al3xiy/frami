@@ -7,6 +7,7 @@ import { flowEdges, flowNodes, flows, screens } from "@/db/schema/app"
 import { eq } from "drizzle-orm"
 import { generateTextWithFallback, friendlyAiError, AllModelsFailedError } from "@/lib/ai/fallback"
 import { roleAvailable } from "@/lib/ai/role-check"
+import { ensureAutoConfigured } from "@/lib/ai/auto"
 import { buildPlannerPrompt, JSON_ONLY_PLANNER_SYSTEM, PLANNER_SYSTEM } from "@/lib/ai/prompts"
 import { extractJsonObject } from "@/lib/ai/json"
 import { flowPlanSchema, type FlowPlan } from "@/lib/flows/schema"
@@ -43,8 +44,14 @@ export async function POST(request: Request) {
   const project = await getOwnedProject(user.id, parsed.data.projectId)
   if (!project) return jsonError(404, "Project not found.", "not_found")
 
+  try {
+    await ensureAutoConfigured(user.id)
+  } catch (err) {
+    const friendly = friendlyAiError(err)
+    return jsonError(friendly.status, friendly.message, friendly.code)
+  }
   if (!(await roleAvailable(user.id, "planner"))) {
-    return jsonError(409, "No planner or generator model is configured. Open Settings → Models.", "no_model_configured")
+    return jsonError(409, "No planner or generator model is available. Refresh models in Settings → Models.", "no_model_configured")
   }
 
   const prompt = buildPlannerPrompt({

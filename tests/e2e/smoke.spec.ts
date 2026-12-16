@@ -19,11 +19,9 @@ test("smoke: sign up, create project, generate, share", async ({ page, context }
   expect(refresh.ok()).toBeTruthy()
   const refreshJson = await refresh.json()
   expect(refreshJson.models.length).toBeGreaterThan(0)
-  const generatorModel = refreshJson.models[0].modelId
-  const roleRes = await page.request.put("/api/settings/roles", {
-    data: { role: "generator", modelIds: [generatorModel] },
-  })
-  expect(roleRes.ok()).toBeTruthy()
+  // The best active models are auto-assigned from the live list (no hardcoded IDs).
+  expect(refreshJson.assignments?.generator?.length).toBeGreaterThan(0)
+  expect(refreshJson.models.map((m: { modelId: string }) => m.modelId)).toContain(refreshJson.assignments.generator[0])
 
   // Create a project from the dashboard dialog.
   await page.getByRole("button", { name: /New project/i }).first().click()
@@ -34,18 +32,18 @@ test("smoke: sign up, create project, generate, share", async ({ page, context }
   await page.getByRole("button", { name: "Create project" }).click()
   await expect(page).toHaveURL(/\/app\/p\/[0-9a-f-]+/)
 
-  // New screen -> editor.
-  await page.getByRole("button", { name: /New screen/i }).first().click()
-  await page.getByLabel("Screen name").fill("Landing")
+  // New HTML file -> editor.
+  await page.getByRole("button", { name: /New HTML file/i }).first().click()
+  await page.getByLabel("File name").fill("Landing")
   await page.getByRole("button", { name: "Open editor" }).click()
   await expect(page).toHaveURL(/\/app\/p\/[0-9a-f-]+\/s\/[0-9a-f-]+/)
 
   // Generate through the editor prompt; the preview streams and a version is saved.
-  await page.getByLabel("Generate this screen").fill("Landing page for Kijani Ledger with hero, features and pricing")
+  await page.getByLabel("Generate or edit this screen").fill("Landing page for Kijani Ledger with hero, features and pricing")
   await page.getByRole("button", { name: "Generate", exact: true }).click()
-  await expect(page.getByText("hero", { exact: true }).first()).toBeVisible({ timeout: 60_000 })
+  await expect(page.getByText("view-landing", { exact: true }).first()).toBeVisible({ timeout: 60_000 })
   await expect(page.getByText("Saved", { exact: true })).toBeVisible()
-  await page.getByText("hero", { exact: true }).first().click()
+  await page.getByText("view-landing", { exact: true }).first().click()
   await page.getByRole("tab", { name: "Section" }).click()
   await page.getByRole("button", { name: "Make it bolder" }).click()
   await expect(page.getByText("Section updated")).toBeVisible({ timeout: 30_000 })

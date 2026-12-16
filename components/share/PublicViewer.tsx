@@ -6,6 +6,7 @@ import {
   RiCheckLine,
   RiCloseCircleLine,
   RiCloseLine,
+  RiDownload2Line,
   RiMessage2Line,
   RiPlayLine,
   RiRefreshLine,
@@ -247,9 +248,9 @@ export function PublicViewer({
   return (
     <div className="flex h-svh flex-col overflow-hidden bg-background">
       {/* Header */}
-      <header className="flex h-14 shrink-0 items-center justify-between gap-3 border-b border-border bg-card px-3 lg:px-5">
+      <header className="flex min-h-14 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border bg-card px-3 py-2 lg:px-5">
         <div className="flex min-w-0 items-center gap-3">
-          <span className="font-display text-[22px] leading-none">{project.name}</span>
+          <span className="max-w-[42vw] truncate font-display text-[20px] leading-none sm:text-[22px] lg:max-w-none">{project.name}</span>
           <span className="hidden truncate text-[11px] text-muted-foreground md:inline">Client preview · read-only</span>
         </div>
         <div className="flex flex-wrap items-center justify-end gap-1.5">
@@ -268,6 +269,14 @@ export function PublicViewer({
               </button>
             ))}
           </div>
+          <a
+            href={`/api/public/${token}/html?screenId=${currentScreen.id}`}
+            className="inline-flex h-8 items-center gap-1 rounded-lg border border-border bg-background px-2.5 text-[12px] text-foreground transition-colors hover:bg-accent"
+            title="Download this mockup as a pure HTML file"
+          >
+            <RiDownload2Line className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">HTML</span>
+          </a>
           <Button variant="outline" size="sm" onClick={() => (flowPlay ? setFlowPlay(false) : startFlowPlay())}>
             {flowPlay ? (
               <>
@@ -302,7 +311,7 @@ export function PublicViewer({
         {/* Preview column */}
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-card/70 px-3 py-2">
-            <div className="flex flex-wrap items-center gap-1">
+            <div className="flex max-w-full flex-wrap items-center gap-1">
               {screens.map((s) => {
                 const hasApproved = reviews.some((r) => r.screenId === s.id && r.decision === "approved")
                 return (

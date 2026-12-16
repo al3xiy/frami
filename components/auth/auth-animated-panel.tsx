@@ -129,7 +129,7 @@ export function AuthAnimatedPanel() {
 
         <div className="flex flex-1 items-center justify-center lg:py-8">
           <div className="relative w-full">
-            <div className="absolute -top-14 right-0 w-[62%] opacity-70 lg:static lg:w-full lg:opacity-100">
+            <div className="absolute top-1 right-2 w-[56%] opacity-60 lg:static lg:w-full lg:opacity-100">
               <WireframeComposition compact />
             </div>
             <div className="relative mt-auto pt-16 lg:pt-10">

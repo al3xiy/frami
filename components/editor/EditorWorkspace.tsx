@@ -12,6 +12,8 @@ import {
   RiArrowUpLine,
   RiCheckLine,
   RiDeleteBinLine,
+  RiDownload2Line,
+  RiExternalLinkLine,
   RiFileCopyLine,
   RiHistoryLine,
   RiMoonLine,
@@ -33,6 +35,7 @@ import { Button } from "@/components/ui/button"
 import { Textarea } from "@/components/ui/textarea"
 import { Badge } from "@/components/ui/badge"
 import { cn } from "@/lib/utils"
+import { useIsMobile } from "@/hooks/use-mobile"
 
 export type EditorVersion = {
   id: string
@@ -115,7 +118,9 @@ export function EditorWorkspace({
     mode: null,
   })
   const [streamPreview, setStreamPreview] = useState<{ html: string; css: string } | null>(null)
+  const [streamingStatus, setStreamingStatus] = useState<string | null>(null)
   const [savedAt, setSavedAt] = useState<number | null>(null)
+  const [modelsReady, setModelsReady] = useState(hasGenerator)
   const [renamingId, setRenamingId] = useState<string | null>(null)
   const [renameDraft, setRenameDraft] = useState("")
   const [hoverVersion, setHoverVersion] = useState<EditorVersion | null>(null)
@@ -182,15 +187,13 @@ export function EditorWorkspace({
     setRightTab(value)
   }
 
-  async function runStream(url: string, body: unknown, mode: "generate" | "edit" | "section") {
-    if (!hasGenerator) {
-      toast.error("Pick a generator model in Settings → Models first.")
-      return
-    }
-    if (streaming.active) return
+  async function runStream(url: string, body: unknown, mode: "generate" | "edit" | "section"): Promise<boolean> {
+    let success = false
+    if (streaming.active) return false
     const controller = new AbortController()
     abortRef.current = controller
     setStreaming({ active: true, mode })
+    setStreamingStatus(null)
     setStreamPreview(null)
     let accumulated = ""
     let lastPaint = 0
@@ -222,6 +225,8 @@ export function EditorWorkspace({
         }
       } else if (event.type === "done" && typeof event.html === "string") {
         doneEvent = event as unknown as typeof doneEvent
+      } else if (event.type === "status" && typeof event.message === "string") {
+        setStreamingStatus(event.message)
       } else if (event.type === "error") {
         errorMessage = typeof event.message === "string" ? event.message : "Generation failed"
       }
@@ -266,6 +271,8 @@ export function EditorWorkspace({
       setCodeHtml(finalEvent.html)
       setCodeCss(finalEvent.css)
       setStreamPreview(null)
+      setModelsReady(true)
+      success = true
       markSaved()
       await queryClient.invalidateQueries({ queryKey: ["versions", screenId] })
       if (mode === "section") {
@@ -283,9 +290,11 @@ export function EditorWorkspace({
       }
     } finally {
       setStreaming({ active: false, mode: null })
+      setStreamingStatus(null)
       setStreamPreview(null)
       abortRef.current = null
     }
+    return success
   }
 
   function cancelStream() {
@@ -298,11 +307,13 @@ export function EditorWorkspace({
       toast.error("Describe what you want to generate or change.")
       return
     }
-    if (sections.length === 0) {
-      await runStream("/api/generate", { projectId: project.id, screenId, prompt }, "generate")
-    } else {
-      await runStream("/api/edit", { projectId: project.id, screenId, mode: "edit", prompt }, "edit")
-    }
+    if (streaming.active) return
+    setPromptInput("")
+    const ok =
+      sections.length === 0
+        ? await runStream("/api/generate", { projectId: project.id, screenId, prompt }, "generate")
+        : await runStream("/api/edit", { projectId: project.id, screenId, mode: "edit", prompt }, "edit")
+    if (!ok) setPromptInput(prompt)
   }
 
   async function runSection(instruction: string, quickAction?: string) {
@@ -576,13 +587,850 @@ export function EditorWorkspace({
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
   const unresolvedCount = rootComments.filter((c) => c.status === "open").length
   const pins = rootComments.filter((c) => c.x !== null && c.y !== null)
-  const promptHistory = versions.filter((v) => v.prompt).slice(0, 8)
   const selectedSection = sections.find((s) => s.id === selectedSectionId) ?? null
+  const chatVersions = [...versions].reverse().slice(-24)
+  const chatEndRef = useRef<HTMLDivElement | null>(null)
+
+  useEffect(() => {
+    if (rightTab === "prompt") {
+      chatEndRef.current?.scrollIntoView({ block: "nearest" })
+    }
+  }, [rightTab, versions.length, streaming.active])
+
+  const isMobile = useIsMobile()
+
+  const leftPanelContent = (
+    <>
+      <div className="flex items-center justify-between border-b border-border px-3 py-2.5">
+        <span className="label-caps">Screens</span>
+        <Link
+          href={`/app/p/${project.id}?new=screen`}
+          className="inline-flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
+          title="New screen"
+          aria-label="New screen"
+        >
+          <RiAddLine className="h-4 w-4" />
+        </Link>
+      </div>
+      <div className="max-h-[200px] overflow-y-auto p-2 lg:max-h-[42%]">
+        {screensList.map((s, index) => {
+          const active = s.id === screenId
+          return (
+            <div
+              key={s.id}
+              className={cn(
+                "group flex items-center gap-1 rounded-lg border px-2 py-1.5 transition-colors",
+                active ? "border-primary/30 bg-primary/[0.06]" : "border-transparent hover:bg-accent/60"
+              )}
+            >
+              <div className="min-w-0 flex-1">
+                {renamingId === s.id ? (
+                  <input
+                    autoFocus
+                    value={renameDraft}
+                    onChange={(e) => setRenameDraft(e.target.value)}
+                    onBlur={() => void commitRename(s.id)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault()
+                        void commitRename(s.id)
+                      } else if (e.key === "Escape") {
+                        setRenamingId(null)
+                      }
+                    }}
+                    className="w-full rounded border border-primary bg-background px-1.5 py-0.5 text-[12px] outline-none"
+                  />
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => router.push(`/app/p/${project.id}/s/${s.id}`)}
+                    className="block w-full truncate text-left text-[12px] text-foreground"
+                    title={s.name}
+                  >
+                    {s.name}
+                  </button>
+                )}
+                <span className="block truncate font-mono text-[10px] text-muted-foreground">{s.slug}</span>
+              </div>
+              <div className="flex shrink-0 items-center opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
+                <IconButton label="Move up" disabled={index === 0} onClick={() => void reorderScreens(index, -1)}>
+                  <RiArrowUpLine className="h-3 w-3" />
+                </IconButton>
+                <IconButton label="Move down" disabled={index === screensList.length - 1} onClick={() => void reorderScreens(index, 1)}>
+                  <RiArrowDownLine className="h-3 w-3" />
+                </IconButton>
+                <IconButton label="Rename" onClick={() => startRename(s)}>
+                  <RiSettings3Line className="h-3 w-3" />
+                </IconButton>
+                <IconButton label="Duplicate" onClick={() => void duplicateScreen(s.id)}>
+                  <RiFileCopyLine className="h-3 w-3" />
+                </IconButton>
+              </div>
+            </div>
+          )
+        })}
+      </div>
+
+      <div className="flex items-center justify-between border-t border-b border-border px-3 py-2.5">
+        <span className="label-caps">Sections</span>
+        <span className="text-[10px] text-muted-foreground">{sections.length}</span>
+      </div>
+      <div className="max-h-[280px] overflow-y-auto p-2 lg:max-h-none lg:flex-1">
+        {sections.length === 0 ? (
+          <p className="px-2 py-4 text-[12px] leading-relaxed text-muted-foreground">
+            No sections yet. Describe this screen in the Prompt tab to generate it.
+          </p>
+        ) : (
+          <div className="space-y-1">
+            {sections.map((section, index) => {
+              const active = section.id === selectedSectionId
+              return (
+                <div
+                  key={section.id}
+                  className={cn(
+                    "group rounded-lg border px-2 py-1.5 transition-colors",
+                    active ? "border-primary/40 bg-primary/[0.06]" : "border-transparent hover:bg-accent/60"
+                  )}
+                >
+                  <button
+                    type="button"
+                    onClick={() => selectSection(section.id)}
+                    className="flex w-full items-start gap-2 text-left"
+                  >
+                    <span className="mt-0.5 font-mono text-[10px] text-muted-foreground">{String(index + 1).padStart(2, "0")}</span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate font-mono text-[11px] text-foreground">{section.id}</span>
+                      {section.label && (
+                        <span className="block truncate text-[11px] text-muted-foreground">{section.label}</span>
+                      )}
+                    </span>
+                  </button>
+                  <div
+                    className={cn(
+                      "mt-1 flex items-center justify-end gap-0.5",
+                      active ? "opacity-100" : "opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100"
+                    )}
+                  >
+                    <IconButton
+                      label="Regenerate section"
+                      disabled={streaming.active}
+                      onClick={() => {
+                        setSelectedSectionId(section.id)
+                        setScrollNonce((n) => n + 1)
+                        setScrollTarget({ id: section.id, nonce: scrollNonce + 1 })
+                        setRightTab("section")
+                        void runStream(
+                          "/api/edit",
+                          {
+                            projectId: project.id,
+                            screenId,
+                            mode: "section",
+                            sectionId: section.id,
+                            prompt:
+                              "Regenerate this section as a fresh variation with the same purpose and data-section id, keeping the same content intent.",
+                          },
+                          "section"
+                        )
+                      }}
+                    >
+                      <RiRefreshLine className={cn("h-3 w-3", streaming.active && streaming.mode === "section" && active && "animate-spin")} />
+                    </IconButton>
+                    <IconButton label="Move section up" disabled={index === 0 || streaming.active} onClick={() => void sectionAction("move", section.id, -1)}>
+                      <RiArrowUpLine className="h-3 w-3" />
+                    </IconButton>
+                    <IconButton
+                      label="Move section down"
+                      disabled={index === sections.length - 1 || streaming.active}
+                      onClick={() => void sectionAction("move", section.id, 1)}
+                    >
+                      <RiArrowDownLine className="h-3 w-3" />
+                    </IconButton>
+                    <IconButton
+                      label="Delete section"
+                      disabled={streaming.active || busy === `delete:${section.id}`}
+                      onClick={() => {
+                        if (sections.length <= 1) {
+                          toast.error("A screen needs at least one section.")
+                          return
+                        }
+                        void sectionAction("delete", section.id)
+                      }}
+                    >
+                      <RiDeleteBinLine className="h-3 w-3" />
+                    </IconButton>
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+        )}
+      </div>
+    </>
+  )
+
+  const centerPanelContent = (
+    <>
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-card px-3 py-2">
+        <div className="flex items-center gap-1">
+          {DEVICES.map((d) => (
+            <button
+              key={d.id}
+              type="button"
+              onClick={() => void changeDevice(d.id)}
+              className={cn(
+                "rounded-md px-2.5 py-1 text-[11px] transition-colors",
+                device === d.id ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-accent hover:text-foreground"
+              )}
+            >
+              {d.label}
+            </button>
+          ))}
+        </div>
+
+        <div className="flex items-center gap-2">
+          <div className="hidden items-center gap-1 rounded-md border border-border p-0.5 sm:flex">
+            {(["fit", 50, 75, 100] as ZoomValue[]).map((z) => (
+              <button
+                key={String(z)}
+                type="button"
+                onClick={() => setZoom(z)}
+                className={cn(
+                  "rounded px-2 py-0.5 text-[10px] transition-colors",
+                  zoom === z ? "bg-accent text-foreground" : "text-muted-foreground hover:text-foreground"
+                )}
+              >
+                {z === "fit" ? "Fit" : `${z}%`}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex items-center gap-0.5 rounded-md border border-border p-0.5">
+            <button
+              type="button"
+              onClick={() => setPreviewTheme("light")}
+              className={cn(
+                "rounded p-1 transition-colors",
+                previewTheme === "light" ? "bg-accent text-foreground" : "text-muted-foreground hover:text-foreground"
+              )}
+              title="Light preview"
+              aria-label="Light preview"
+            >
+              <RiSunLine className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setPreviewTheme("dark")}
+              className={cn(
+                "rounded p-1 transition-colors",
+                previewTheme === "dark" ? "bg-accent text-foreground" : "text-muted-foreground hover:text-foreground"
+              )}
+              title="Dark preview"
+              aria-label="Dark preview"
+            >
+              <RiMoonLine className="h-3.5 w-3.5" />
+            </button>
+          </div>
+
+          <div className="flex items-center gap-0.5 rounded-md border border-border p-0.5">
+            <button
+              type="button"
+              onClick={() => void changeFidelity("wireframe")}
+              className={cn(
+                "rounded px-2 py-0.5 text-[10px] transition-colors",
+                fidelity === "wireframe" ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground"
+              )}
+            >
+              Wireframe
+            </button>
+            <button
+              type="button"
+              onClick={() => void changeFidelity("hifi")}
+              className={cn(
+                "rounded px-2 py-0.5 text-[10px] transition-colors",
+                fidelity === "hifi" ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground"
+              )}
+            >
+              Hi-fi
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {streaming.active && <div className="h-0.5 w-full animate-pulse bg-primary" aria-hidden="true" />}
+
+      <div className="relative min-h-0 flex-1 overflow-hidden bg-[radial-gradient(circle_at_1px_1px,var(--border)_1px,transparent_0)] [background-size:22px_22px] p-3">
+        {html.trim().length === 0 && !streaming.active ? (
+          <div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
+            <RiSparklingLine className="h-6 w-6 text-primary" />
+            <h2 className="max-w-md font-display text-[30px] leading-tight font-light">
+              Describe this screen in the Prompt tab.
+            </h2>
+            <p className="max-w-sm text-[13px] text-muted-foreground">
+              Generated HTML streams straight into this canvas. Try: “A landing page hero for a Kenyan
+              bookkeeping app with pricing and three feature cards.”
+            </p>
+            {!hasGenerator && (
+              <Link href="/app/settings/models" className="text-[13px] text-primary underline underline-offset-4">
+                Pick a generator model first
+              </Link>
+            )}
+          </div>
+        ) : (
+          <div className="relative h-full w-full">
+            <div className="h-full w-full overflow-hidden rounded-lg border border-border bg-white">
+              <PreviewFrame
+                designSystem={project.designSystem}
+                html={previewHtml}
+                css={previewCss}
+                fidelity={fidelity}
+                previewTheme={previewTheme}
+                deviceWidth={deviceWidth}
+                zoom={zoom}
+                scrollTarget={scrollTarget}
+                highlightSection={selectedSection?.id ?? null}
+                onNavigate={handlePreviewNavigate}
+                onSectionClick={(id) => setSelectedSectionId(id)}
+              />
+            </div>
+            <div className="pointer-events-none absolute inset-3">
+              {pins.map((pin, index) => (
+                <button
+                  key={pin.id}
+                  type="button"
+                  className={cn(
+                    "pointer-events-auto absolute flex h-6 w-6 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border-2 border-white text-[10px] font-medium text-white shadow-md transition-transform hover:scale-110",
+                    pin.status === "resolved" ? "bg-muted-foreground/70" : "bg-primary"
+                  )}
+                  style={{ left: `${(pin.x ?? 0) * 100}%`, top: `${(pin.y ?? 0) * 100}%` }}
+                  title={`${pin.authorName}: ${pin.body.slice(0, 80)}`}
+                  onClick={() => {
+                    setActiveCommentId(pin.id)
+                    setRightTab("comments")
+                  }}
+                >
+                  {index + 1}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+    </>
+  )
+
+  const rightPanelContent = (
+    <>
+      <Tabs value={rightTab} onValueChange={changeRightTab} className="flex h-full min-h-0 flex-col gap-0">
+        <div className="border-b border-border px-2 pt-2">
+          <TabsList className="grid w-full grid-cols-5 gap-0 rounded-lg bg-muted p-0.5">
+            {[
+              { value: "prompt", label: "Prompt" },
+              { value: "section", label: "Section" },
+              { value: "code", label: "Code" },
+              { value: "versions", label: "Versions" },
+              { value: "comments", label: "Notes" },
+            ].map((t) => (
+              <TabsTrigger
+                key={t.value}
+                value={t.value}
+                className="relative rounded-md px-1 py-1.5 text-[11px] font-normal"
+              >
+                {t.label}
+                {t.value === "comments" && unresolvedCount > 0 && (
+                  <span className="ml-1 rounded-full bg-primary px-1 text-[9px] text-white">{unresolvedCount}</span>
+                )}
+              </TabsTrigger>
+            ))}
+          </TabsList>
+        </div>
+
+        {/* PROMPT — chat-style editing window */}
+        <TabsContent value="prompt" className="min-h-0 flex-1 overflow-hidden p-0">
+          <div className="flex h-full min-h-0 flex-col">
+            <div className="min-h-0 flex-1 overflow-y-auto p-3.5">
+              <div className="flex flex-col gap-3">
+                {!modelsReady && (
+                  <div className="rounded-lg border border-primary/25 bg-primary/[0.04] p-3 text-[12px]">
+                    <p className="text-foreground">First prompt sets up your models automatically.</p>
+                    <p className="mt-1 text-muted-foreground">
+                      Frami will fetch the provider&apos;s live model list and auto-select the most capable active
+                      models for complex jobs. You can toggle models on/off or change roles in Settings → Models.
+                    </p>
+                    <Link
+                      href="/app/settings/models"
+                      className="mt-2 inline-flex items-center gap-1 text-primary underline underline-offset-4"
+                    >
+                      <RiSettings3Line className="h-3.5 w-3.5" />
+                      Open Settings → Models
+                    </Link>
+                  </div>
+                )}
+
+                {chatVersions.length === 0 && !streaming.active && (
+                  <div className="rounded-lg border border-dashed border-border p-4">
+                    <p className="text-[12px] text-foreground">Start with a prompt — then keep chatting to refine.</p>
+                    <p className="mt-1 text-[11px] leading-relaxed text-muted-foreground">
+                      Generate a landing page, dashboard or whole system screen, then type edits like “make the
+                      hero bolder”, “add testimonials below pricing” or “switch to a two-column layout”.
+                    </p>
+                    <div className="mt-3 flex flex-wrap gap-1.5">
+                      {[
+                        "A landing page for a Nairobi salon booking service with hero, services, testimonials and a booking CTA",
+                        "A dashboard for a Kenyan M-Pesa bookkeeping app with stats, a transactions table and a sidebar",
+                        "An onboarding flow screen with progress, documents upload and next steps",
+                      ].map((suggestion) => (
+                        <button
+                          key={suggestion}
+                          type="button"
+                          onClick={() => setPromptInput(suggestion)}
+                          className="rounded-full border border-border bg-background px-2.5 py-1 text-left text-[10px] text-muted-foreground transition-colors hover:border-primary/40 hover:text-foreground"
+                        >
+                          {suggestion.length > 62 ? `${suggestion.slice(0, 62)}…` : suggestion}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {chatVersions.map((version) => {
+                  const isLatest = version.id === versions[0]?.id
+                  const summary =
+                    version.kind === "generate"
+                      ? "Generated this screen"
+                      : version.kind === "section"
+                        ? "Regenerated a section"
+                        : version.kind === "restore"
+                          ? "Restored a previous version"
+                          : version.kind === "manual"
+                            ? "Saved a manual change"
+                            : "Applied your edit"
+                  return (
+                    <div key={version.id} className="flex flex-col gap-2">
+                      {version.prompt && (
+                        <div className="ml-8 self-end rounded-2xl rounded-br-md border border-primary/20 bg-primary/[0.07] px-3 py-2 text-[12px] leading-relaxed text-foreground">
+                          {version.prompt}
+                        </div>
+                      )}
+                      <div className="mr-3 flex items-start gap-2">
+                        <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary">
+                          <RiSparklingLine className="h-3 w-3" />
+                        </span>
+                        <div className="min-w-0 flex-1 rounded-2xl rounded-tl-md border border-border bg-background px-3 py-2.5">
+                          <div className="flex flex-wrap items-center justify-between gap-1.5">
+                            <span className="text-[12px] text-foreground">{summary}</span>
+                            <span className="text-[10px] text-muted-foreground">{formatWhen(version.createdAt)}</span>
+                          </div>
+                          <div className="mt-1 flex flex-wrap items-center justify-between gap-2">
+                            <span className="truncate font-mono text-[10px] text-muted-foreground">
+                              {version.kind} · {version.model || "no model"}
+                            </span>
+                            {!isLatest && (
+                              <button
+                                type="button"
+                                disabled={streaming.active || busy === `restore:${version.id}`}
+                                onClick={() => void restoreVersion(version.id)}
+                                className="text-[10px] text-primary underline underline-offset-4 disabled:opacity-40"
+                              >
+                                {busy === `restore:${version.id}` ? "Restoring…" : "Restore"}
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  )
+                })}
+
+                {streaming.active && (
+                  <div className="mr-3 flex items-start gap-2">
+                    <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary">
+                      <RiSparklingLine className="h-3 w-3 animate-pulse" />
+                    </span>
+                    <div className="flex items-center gap-2 rounded-2xl rounded-tl-md border border-border bg-background px-3 py-2.5 text-[12px] text-muted-foreground">
+                      <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-primary" />
+                      {streamingStatus ||
+                        (streaming.mode === "section"
+                          ? "Regenerating this section…"
+                          : streaming.mode === "edit"
+                            ? "Applying your edit…"
+                            : "Designing your mockup…")}
+                      <button
+                        type="button"
+                        onClick={cancelStream}
+                        className="ml-1 text-[11px] text-muted-foreground underline underline-offset-4 hover:text-foreground"
+                      >
+                        Stop
+                      </button>
+                    </div>
+                  </div>
+                )}
+                <div ref={chatEndRef} />
+              </div>
+            </div>
+
+            <div className="shrink-0 border-t border-border bg-card p-3">
+              <label htmlFor="prompt-input" className="label-caps">
+                {sections.length === 0 ? "Generate or edit this screen" : "Chat edit for this screen"}
+              </label>
+              <Textarea
+                id="prompt-input"
+                value={promptInput}
+                onChange={(e) => setPromptInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                    e.preventDefault()
+                    if (!streaming.active) void submitPrompt()
+                  }
+                }}
+                rows={3}
+                maxLength={MAX_PROMPT_LENGTH}
+                placeholder={
+                  sections.length === 0
+                    ? "A landing page for a Nairobi salon booking service with a hero, services, testimonials and booking CTA…"
+                    : "Make the hero more editorial, add a testimonial section below pricing, tighten the nav…"
+                }
+                className="mt-1.5 max-h-40 min-h-[76px] text-[13px] leading-relaxed"
+                disabled={streaming.active}
+              />
+              <div className="mt-2 flex items-center justify-between gap-2">
+                <span className="text-[10px] text-muted-foreground">Enter to send · Shift+Enter new line</span>
+                <Button
+                  className="btn-electric h-9 px-4 text-[12px]"
+                  onClick={() => void submitPrompt()}
+                  disabled={streaming.active || promptInput.trim().length < 2}
+                >
+                  {streaming.active && streaming.mode !== "section"
+                    ? "Working…"
+                    : sections.length === 0
+                      ? "Generate"
+                      : "Send edit"}
+                </Button>
+              </div>
+              <p className="mt-2 text-[10px] text-muted-foreground">
+                Building a whole multi-file workflow or system? Use the prompt box on the project&apos;s HTML files tab.
+              </p>
+            </div>
+          </div>
+        </TabsContent>
+
+        {/* SECTION */}
+        <TabsContent value="section" className="min-h-0 flex-1 overflow-y-auto p-4">
+          {!selectedSection ? (
+            <div className="rounded-lg border border-dashed border-border p-4 text-[12px] text-muted-foreground">
+              <p>Select a section in the outline on the left, or click a section in the preview.</p>
+              {sections.length > 0 && (
+                <div className="mt-3 flex flex-wrap gap-1.5">
+                  {sections.map((s) => (
+                    <button
+                      key={s.id}
+                      type="button"
+                      onClick={() => selectSection(s.id)}
+                      className="rounded-md border border-border bg-background px-2 py-1 font-mono text-[10px] hover:border-primary/40"
+                    >
+                      {s.id}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="flex flex-col gap-4">
+              <div className="rounded-lg border border-primary/25 bg-primary/[0.04] px-3 py-2.5">
+                <span className="label-caps">Selected section</span>
+                <div className="mt-0.5 font-mono text-[12px] text-foreground">{selectedSection?.id}</div>
+                {selectedSection?.label && (
+                  <div className="truncate text-[11px] text-muted-foreground">{selectedSection.label}</div>
+                )}
+              </div>
+
+              <div>
+                <h3 className="label-caps">Quick actions</h3>
+                <div className="mt-2 grid grid-cols-2 gap-2">
+                  {QUICK_ACTIONS.map((action) => (
+                    <Button
+                      key={action}
+                      variant="outline"
+                      size="sm"
+                      className="justify-start text-[12px] font-normal"
+                      disabled={streaming.active}
+                      onClick={() => void runSection(action, action)}
+                    >
+                      {action}
+                    </Button>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <label htmlFor="section-prompt" className="label-caps">
+                  Custom instruction
+                </label>
+                <Textarea
+                  id="section-prompt"
+                  value={sectionPrompt}
+                  onChange={(e) => setSectionPrompt(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+                      e.preventDefault()
+                      if (!streaming.active) void runSection(sectionPrompt)
+                    }
+                  }}
+                  rows={4}
+                  placeholder="Turn this into a two-column split with a placeholder image on the right…"
+                  className="mt-2 text-[13px]"
+                  disabled={streaming.active}
+                />
+                <Button
+                  className="btn-electric mt-3 h-9 w-full text-[12px]"
+                  disabled={streaming.active || sectionPrompt.trim().length < 2}
+                  onClick={() => void runSection(sectionPrompt)}
+                >
+                  {streaming.active && streaming.mode === "section" ? "Regenerating…" : "Regenerate section"}
+                </Button>
+                <p className="mt-2 text-[11px] text-muted-foreground">
+                  Only this section is replaced. Every other section stays byte-identical.
+                </p>
+              </div>
+            </div>
+          )}
+        </TabsContent>
+
+        {/* CODE */}
+        <TabsContent value="code" className="min-h-0 flex-1 overflow-y-auto p-4">
+          <div className="flex h-full flex-col gap-3">
+            <div className="flex items-center justify-between">
+              <h3 className="label-caps">HTML</h3>
+              <button
+                type="button"
+                className="text-[11px] text-muted-foreground underline underline-offset-4 hover:text-foreground"
+                onClick={() => {
+                  setCodeHtml(html)
+                  setCodeCss(css)
+                }}
+              >
+                Reset from screen
+              </button>
+            </div>
+            <Textarea
+              value={codeHtml}
+              onChange={(e) => setCodeHtml(e.target.value)}
+              spellCheck={false}
+              className="min-h-[220px] flex-1 font-mono text-[11px] leading-relaxed"
+              aria-label="Screen HTML"
+            />
+            <h3 className="label-caps">CSS</h3>
+            <Textarea
+              value={codeCss}
+              onChange={(e) => setCodeCss(e.target.value)}
+              spellCheck={false}
+              className="min-h-[140px] flex-1 font-mono text-[11px] leading-relaxed"
+              aria-label="Screen CSS"
+            />
+            <div className="flex items-center gap-2">
+              <Button
+                className="btn-electric h-9 text-[12px]"
+                onClick={() => void applyCode()}
+                disabled={streaming.active || busy === "code"}
+              >
+                {busy === "code" ? "Applying…" : "Apply"}
+              </Button>
+              <span className="text-[11px] text-muted-foreground">
+                Validated, sanitised and saved as a manual version.
+              </span>
+            </div>
+          </div>
+        </TabsContent>
+
+        {/* VERSIONS */}
+        <TabsContent value="versions" className="min-h-0 flex-1 overflow-y-auto p-4">
+          <div className="mb-3 h-[220px] overflow-hidden rounded-lg border border-border bg-muted">
+            {hoverVersion ? (
+              <>
+                <PreviewFrame
+                  designSystem={project.designSystem}
+                  html={hoverVersion.html}
+                  css={hoverVersion.css}
+                  fidelity={fidelity}
+                  thumbnail
+                />
+                <div className="flex items-center justify-between px-2.5 py-1.5 text-[10px] text-muted-foreground">
+                  <span>Preview · {hoverVersion.kind}</span>
+                  <span>{formatWhen(hoverVersion.createdAt)}</span>
+                </div>
+              </>
+            ) : (
+              <div className="flex h-full items-center justify-center text-[11px] text-muted-foreground">
+                Hover a version to preview it
+              </div>
+            )}
+          </div>
+          <div className="space-y-2">
+            {versions.length === 0 && (
+              <p className="text-[12px] text-muted-foreground">No versions yet. Every generation, edit or manual change creates one.</p>
+            )}
+            {versions.map((version, index) => (
+              <div
+                key={version.id}
+                onMouseEnter={() => setHoverVersion(version)}
+                onMouseLeave={() => setHoverVersion(null)}
+                className="rounded-lg border border-border p-3 transition-colors hover:border-primary/40"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5">
+                    <Badge variant={index === 0 ? "default" : "secondary"} className="text-[10px]">
+                      {version.kind}
+                    </Badge>
+                    {index === 0 && <span className="text-[10px] text-primary">Latest</span>}
+                  </div>
+                  <span className="text-[10px] text-muted-foreground">{formatWhen(version.createdAt)}</span>
+                </div>
+                {version.prompt && (
+                  <p className="mt-1.5 line-clamp-2 text-[12px] text-foreground">{version.prompt}</p>
+                )}
+                <div className="mt-1.5 flex items-center justify-between gap-2">
+                  <span className="truncate font-mono text-[10px] text-muted-foreground">
+                    {version.model || "no model"}
+                  </span>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="h-7 px-2 text-[11px]"
+                    disabled={streaming.active || index === 0 || busy === `restore:${version.id}`}
+                    onClick={() => void restoreVersion(version.id)}
+                  >
+                    <RiHistoryLine className="h-3 w-3" />
+                    {busy === `restore:${version.id}` ? "Restoring…" : "Restore"}
+                  </Button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </TabsContent>
+
+        {/* COMMENTS */}
+        <TabsContent value="comments" className="min-h-0 flex-1 overflow-y-auto p-4">
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="label-caps">
+              Client feedback · {unresolvedCount} open
+            </h3>
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-7 px-2 text-[11px]"
+              onClick={() => {
+                void queryClient.invalidateQueries({ queryKey: ["comments", screenId] }).then(() => {
+                  router.refresh()
+                  toast.success("Refreshed feedback")
+                })
+              }}
+            >
+              <RiRefreshLine className="h-3 w-3" />
+              Refresh
+            </Button>
+          </div>
+          {rootComments.length === 0 ? (
+            <div className="mt-3 rounded-lg border border-dashed border-border p-4 text-[12px] text-muted-foreground">
+              No client comments yet. Share this project from the Share tab to collect feedback and approvals.
+            </div>
+          ) : (
+            <div className="mt-3 space-y-3">
+              {rootComments.map((comment) => {
+                const replies = comments.filter((c) => c.parentId === comment.id)
+                const highlighted = activeCommentId === comment.id
+                return (
+                  <div
+                    key={comment.id}
+                    className={cn(
+                      "rounded-lg border p-3",
+                      highlighted ? "border-primary/50 bg-primary/[0.04]" : "border-border",
+                      comment.status === "resolved" && "opacity-70"
+                    )}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[12px] font-normal text-foreground">{comment.authorName}</span>
+                      <span className="text-[10px] text-muted-foreground">{formatWhen(comment.createdAt)}</span>
+                    </div>
+                    <p className="mt-1.5 text-[12px] leading-relaxed text-foreground whitespace-pre-wrap">{comment.body}</p>
+                    <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[10px] text-muted-foreground">
+                      {comment.sectionId && (
+                        <span className="rounded border border-border px-1.5 py-0.5 font-mono">§ {comment.sectionId}</span>
+                      )}
+                      {comment.x !== null && comment.y !== null && (
+                        <span className="rounded border border-border px-1.5 py-0.5">
+                          pin {Math.round(comment.x * 100)}%, {Math.round(comment.y * 100)}%
+                        </span>
+                      )}
+                      {comment.status === "resolved" && (
+                        <span className="inline-flex items-center gap-0.5 text-emerald-700 dark:text-emerald-400">
+                          <RiCheckLine className="h-3 w-3" /> Resolved
+                        </span>
+                      )}
+                    </div>
+
+                    {replies.length > 0 && (
+                      <div className="mt-2.5 space-y-2 border-l-2 border-border pl-3">
+                        {replies.map((reply) => (
+                          <div key={reply.id}>
+                            <div className="flex items-center gap-2 text-[11px]">
+                              <span className="text-foreground">{reply.authorName}</span>
+                              <span className="text-[10px] text-muted-foreground">{formatWhen(reply.createdAt)}</span>
+                            </div>
+                            <p className="text-[12px] text-muted-foreground">{reply.body}</p>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    <div className="mt-3 flex items-center gap-2">
+                      <input
+                        value={replyDrafts[comment.id] ?? ""}
+                        onChange={(e) =>
+                          setReplyDrafts((prev) => ({ ...prev, [comment.id]: e.target.value }))
+                        }
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") {
+                            e.preventDefault()
+                            void addCommentAction(comment.id, "reply")
+                          }
+                        }}
+                        placeholder="Reply as owner…"
+                        className="h-8 min-w-0 flex-1 rounded-md border border-border bg-background px-2.5 text-[12px] outline-none focus:border-primary"
+                      />
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="h-8 px-2 text-[11px]"
+                        disabled={busy === `reply:${comment.id}`}
+                        onClick={() => void addCommentAction(comment.id, "reply")}
+                      >
+                        Reply
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        className="h-8 px-2 text-[11px]"
+                        disabled={busy === `resolve:${comment.id}` || busy === `reopen:${comment.id}`}
+                        onClick={() =>
+                          void addCommentAction(comment.id, comment.status === "resolved" ? "reopen" : "resolve")
+                        }
+                      >
+                        {comment.status === "resolved" ? "Reopen" : "Resolve"}
+                      </Button>
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
+          )}
+        </TabsContent>
+      </Tabs>
+    </>
+  )
 
   return (
-    <div className="flex h-[calc(100svh-3.5rem)] min-h-[600px] flex-col overflow-hidden">
+    <div className={cn("flex flex-col overflow-hidden", isMobile ? "min-h-[calc(100svh-3.5rem)]" : "h-[calc(100svh-3.5rem)] min-h-[600px]")}>
       {/* Editor top bar */}
-      <div className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-border bg-card px-3 lg:px-4">
+      <div className="flex min-h-12 shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-border bg-card px-3 py-1.5 lg:px-4">
         <div className="flex min-w-0 items-center gap-3">
           <Link
             href={`/app/p/${project.id}`}
@@ -598,6 +1446,25 @@ export function EditorWorkspace({
           <span className="hidden font-mono text-[11px] text-muted-foreground sm:inline">{screen.slug}</span>
         </div>
         <div className="flex items-center gap-3">
+          <a
+            href={`/api/screens/${screenId}/html`}
+            target="_blank"
+            rel="noreferrer"
+            className="inline-flex h-7 items-center gap-1 rounded-md border border-border px-2 text-[11px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+            title="Open this pure HTML file in a new browser tab"
+          >
+            <RiExternalLinkLine className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">View</span>
+          </a>
+          <a
+            href={`/api/screens/${screenId}/html?download=1`}
+            download
+            className="inline-flex h-7 items-center gap-1 rounded-md border border-border px-2 text-[11px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+            title="Download this pure HTML file"
+          >
+            <RiDownload2Line className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">.html</span>
+          </a>
           {streaming.active && (
             <span className="inline-flex items-center gap-1.5 text-[11px] text-primary">
               <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-primary" />
@@ -617,756 +1484,33 @@ export function EditorWorkspace({
         </div>
       </div>
 
-      <ResizablePanelGroup className="min-h-0 flex-1">
-        {/* LEFT: screens + section outline */}
-        <ResizablePanel defaultSize="18" minSize="14" className="flex min-w-[210px] flex-col overflow-hidden bg-card">
-          <div className="flex items-center justify-between border-b border-border px-3 py-2.5">
-            <span className="label-caps">Screens</span>
-            <Link
-              href={`/app/p/${project.id}?new=screen`}
-              className="inline-flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
-              title="New screen"
-              aria-label="New screen"
-            >
-              <RiAddLine className="h-4 w-4" />
-            </Link>
-          </div>
-          <div className="max-h-[42%] overflow-y-auto p-2">
-            {screensList.map((s, index) => {
-              const active = s.id === screenId
-              return (
-                <div
-                  key={s.id}
-                  className={cn(
-                    "group flex items-center gap-1 rounded-lg border px-2 py-1.5 transition-colors",
-                    active ? "border-primary/30 bg-primary/[0.06]" : "border-transparent hover:bg-accent/60"
-                  )}
-                >
-                  <div className="min-w-0 flex-1">
-                    {renamingId === s.id ? (
-                      <input
-                        autoFocus
-                        value={renameDraft}
-                        onChange={(e) => setRenameDraft(e.target.value)}
-                        onBlur={() => void commitRename(s.id)}
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter") {
-                            e.preventDefault()
-                            void commitRename(s.id)
-                          } else if (e.key === "Escape") {
-                            setRenamingId(null)
-                          }
-                        }}
-                        className="w-full rounded border border-primary bg-background px-1.5 py-0.5 text-[12px] outline-none"
-                      />
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => router.push(`/app/p/${project.id}/s/${s.id}`)}
-                        className="block w-full truncate text-left text-[12px] text-foreground"
-                        title={s.name}
-                      >
-                        {s.name}
-                      </button>
-                    )}
-                    <span className="block truncate font-mono text-[10px] text-muted-foreground">{s.slug}</span>
-                  </div>
-                  <div className="flex shrink-0 items-center opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
-                    <IconButton label="Move up" disabled={index === 0} onClick={() => void reorderScreens(index, -1)}>
-                      <RiArrowUpLine className="h-3 w-3" />
-                    </IconButton>
-                    <IconButton label="Move down" disabled={index === screensList.length - 1} onClick={() => void reorderScreens(index, 1)}>
-                      <RiArrowDownLine className="h-3 w-3" />
-                    </IconButton>
-                    <IconButton label="Rename" onClick={() => startRename(s)}>
-                      <RiSettings3Line className="h-3 w-3" />
-                    </IconButton>
-                    <IconButton label="Duplicate" onClick={() => void duplicateScreen(s.id)}>
-                      <RiFileCopyLine className="h-3 w-3" />
-                    </IconButton>
-                  </div>
-                </div>
-              )
-            })}
-          </div>
-
-          <div className="flex items-center justify-between border-t border-b border-border px-3 py-2.5">
-            <span className="label-caps">Sections</span>
-            <span className="text-[10px] text-muted-foreground">{sections.length}</span>
-          </div>
-          <div className="min-h-0 flex-1 overflow-y-auto p-2">
-            {sections.length === 0 ? (
-              <p className="px-2 py-4 text-[12px] leading-relaxed text-muted-foreground">
-                No sections yet. Describe this screen in the Prompt tab to generate it.
-              </p>
-            ) : (
-              <div className="space-y-1">
-                {sections.map((section, index) => {
-                  const active = section.id === selectedSectionId
-                  return (
-                    <div
-                      key={section.id}
-                      className={cn(
-                        "group rounded-lg border px-2 py-1.5 transition-colors",
-                        active ? "border-primary/40 bg-primary/[0.06]" : "border-transparent hover:bg-accent/60"
-                      )}
-                    >
-                      <button
-                        type="button"
-                        onClick={() => selectSection(section.id)}
-                        className="flex w-full items-start gap-2 text-left"
-                      >
-                        <span className="mt-0.5 font-mono text-[10px] text-muted-foreground">{String(index + 1).padStart(2, "0")}</span>
-                        <span className="min-w-0 flex-1">
-                          <span className="block truncate font-mono text-[11px] text-foreground">{section.id}</span>
-                          {section.label && (
-                            <span className="block truncate text-[11px] text-muted-foreground">{section.label}</span>
-                          )}
-                        </span>
-                      </button>
-                      <div
-                        className={cn(
-                          "mt-1 flex items-center justify-end gap-0.5",
-                          active ? "opacity-100" : "opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100"
-                        )}
-                      >
-                        <IconButton
-                          label="Regenerate section"
-                          disabled={streaming.active || !hasGenerator}
-                          onClick={() => {
-                            setSelectedSectionId(section.id)
-                            setScrollNonce((n) => n + 1)
-                            setScrollTarget({ id: section.id, nonce: scrollNonce + 1 })
-                            setRightTab("section")
-                            void runStream(
-                              "/api/edit",
-                              {
-                                projectId: project.id,
-                                screenId,
-                                mode: "section",
-                                sectionId: section.id,
-                                prompt:
-                                  "Regenerate this section as a fresh variation with the same purpose and data-section id, keeping the same content intent.",
-                              },
-                              "section"
-                            )
-                          }}
-                        >
-                          <RiRefreshLine className={cn("h-3 w-3", streaming.active && streaming.mode === "section" && active && "animate-spin")} />
-                        </IconButton>
-                        <IconButton label="Move section up" disabled={index === 0 || streaming.active} onClick={() => void sectionAction("move", section.id, -1)}>
-                          <RiArrowUpLine className="h-3 w-3" />
-                        </IconButton>
-                        <IconButton
-                          label="Move section down"
-                          disabled={index === sections.length - 1 || streaming.active}
-                          onClick={() => void sectionAction("move", section.id, 1)}
-                        >
-                          <RiArrowDownLine className="h-3 w-3" />
-                        </IconButton>
-                        <IconButton
-                          label="Delete section"
-                          disabled={streaming.active || busy === `delete:${section.id}`}
-                          onClick={() => {
-                            if (sections.length <= 1) {
-                              toast.error("A screen needs at least one section.")
-                              return
-                            }
-                            void sectionAction("delete", section.id)
-                          }}
-                        >
-                          <RiDeleteBinLine className="h-3 w-3" />
-                        </IconButton>
-                      </div>
-                    </div>
-                  )
-                })}
-              </div>
-            )}
-          </div>
-        </ResizablePanel>
-
-        <ResizableHandle />
-
-        {/* CENTER: preview */}
-        <ResizablePanel defaultSize="57" minSize="35" className="flex min-w-0 flex-col overflow-hidden bg-muted">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-card px-3 py-2">
-            <div className="flex items-center gap-1">
-              {DEVICES.map((d) => (
-                <button
-                  key={d.id}
-                  type="button"
-                  onClick={() => void changeDevice(d.id)}
-                  className={cn(
-                    "rounded-md px-2.5 py-1 text-[11px] transition-colors",
-                    device === d.id ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-accent hover:text-foreground"
-                  )}
-                >
-                  {d.label}
-                </button>
-              ))}
-            </div>
-
-            <div className="flex items-center gap-2">
-              <div className="hidden items-center gap-1 rounded-md border border-border p-0.5 sm:flex">
-                {(["fit", 50, 75, 100] as ZoomValue[]).map((z) => (
-                  <button
-                    key={String(z)}
-                    type="button"
-                    onClick={() => setZoom(z)}
-                    className={cn(
-                      "rounded px-2 py-0.5 text-[10px] transition-colors",
-                      zoom === z ? "bg-accent text-foreground" : "text-muted-foreground hover:text-foreground"
-                    )}
-                  >
-                    {z === "fit" ? "Fit" : `${z}%`}
-                  </button>
-                ))}
-              </div>
-
-              <div className="flex items-center gap-0.5 rounded-md border border-border p-0.5">
-                <button
-                  type="button"
-                  onClick={() => setPreviewTheme("light")}
-                  className={cn(
-                    "rounded p-1 transition-colors",
-                    previewTheme === "light" ? "bg-accent text-foreground" : "text-muted-foreground hover:text-foreground"
-                  )}
-                  title="Light preview"
-                  aria-label="Light preview"
-                >
-                  <RiSunLine className="h-3.5 w-3.5" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setPreviewTheme("dark")}
-                  className={cn(
-                    "rounded p-1 transition-colors",
-                    previewTheme === "dark" ? "bg-accent text-foreground" : "text-muted-foreground hover:text-foreground"
-                  )}
-                  title="Dark preview"
-                  aria-label="Dark preview"
-                >
-                  <RiMoonLine className="h-3.5 w-3.5" />
-                </button>
-              </div>
-
-              <div className="flex items-center gap-0.5 rounded-md border border-border p-0.5">
-                <button
-                  type="button"
-                  onClick={() => void changeFidelity("wireframe")}
-                  className={cn(
-                    "rounded px-2 py-0.5 text-[10px] transition-colors",
-                    fidelity === "wireframe" ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground"
-                  )}
-                >
-                  Wireframe
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void changeFidelity("hifi")}
-                  className={cn(
-                    "rounded px-2 py-0.5 text-[10px] transition-colors",
-                    fidelity === "hifi" ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground"
-                  )}
-                >
-                  Hi-fi
-                </button>
-              </div>
-            </div>
-          </div>
-
-          {streaming.active && <div className="h-0.5 w-full animate-pulse bg-primary" aria-hidden="true" />}
-
-          <div className="relative min-h-0 flex-1 overflow-hidden bg-[radial-gradient(circle_at_1px_1px,var(--border)_1px,transparent_0)] [background-size:22px_22px] p-3">
-            {html.trim().length === 0 && !streaming.active ? (
-              <div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
-                <RiSparklingLine className="h-6 w-6 text-primary" />
-                <h2 className="max-w-md font-display text-[30px] leading-tight font-light">
-                  Describe this screen in the Prompt tab.
-                </h2>
-                <p className="max-w-sm text-[13px] text-muted-foreground">
-                  Generated HTML streams straight into this canvas. Try: “A landing page hero for a Kenyan
-                  bookkeeping app with pricing and three feature cards.”
-                </p>
-                {!hasGenerator && (
-                  <Link href="/app/settings/models" className="text-[13px] text-primary underline underline-offset-4">
-                    Pick a generator model first
-                  </Link>
-                )}
-              </div>
-            ) : (
-              <div className="relative h-full w-full">
-                <div className="h-full w-full overflow-hidden rounded-lg border border-border bg-white">
-                  <PreviewFrame
-                    designSystem={project.designSystem}
-                    html={previewHtml}
-                    css={previewCss}
-                    fidelity={fidelity}
-                    previewTheme={previewTheme}
-                    deviceWidth={deviceWidth}
-                    zoom={zoom}
-                    scrollTarget={scrollTarget}
-                    highlightSection={selectedSection?.id ?? null}
-                    onNavigate={handlePreviewNavigate}
-                    onSectionClick={(id) => setSelectedSectionId(id)}
-                  />
-                </div>
-                <div className="pointer-events-none absolute inset-3">
-                  {pins.map((pin, index) => (
-                    <button
-                      key={pin.id}
-                      type="button"
-                      className={cn(
-                        "pointer-events-auto absolute flex h-6 w-6 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border-2 border-white text-[10px] font-medium text-white shadow-md transition-transform hover:scale-110",
-                        pin.status === "resolved" ? "bg-muted-foreground/70" : "bg-primary"
-                      )}
-                      style={{ left: `${(pin.x ?? 0) * 100}%`, top: `${(pin.y ?? 0) * 100}%` }}
-                      title={`${pin.authorName}: ${pin.body.slice(0, 80)}`}
-                      onClick={() => {
-                        setActiveCommentId(pin.id)
-                        setRightTab("comments")
-                      }}
-                    >
-                      {index + 1}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
-          </div>
-        </ResizablePanel>
-
-        <ResizableHandle />
-
-        {/* RIGHT: prompt / section / code / versions / comments */}
-        <ResizablePanel defaultSize="25" minSize="20" className="flex min-w-[300px] flex-col overflow-hidden bg-card">
-          <Tabs value={rightTab} onValueChange={changeRightTab} className="flex h-full min-h-0 flex-col gap-0">
-            <div className="border-b border-border px-2 pt-2">
-              <TabsList className="grid w-full grid-cols-5 gap-0 rounded-lg bg-muted p-0.5">
-                {[
-                  { value: "prompt", label: "Prompt" },
-                  { value: "section", label: "Section" },
-                  { value: "code", label: "Code" },
-                  { value: "versions", label: "Versions" },
-                  { value: "comments", label: "Notes" },
-                ].map((t) => (
-                  <TabsTrigger
-                    key={t.value}
-                    value={t.value}
-                    className="relative rounded-md px-1 py-1.5 text-[11px] font-normal"
-                  >
-                    {t.label}
-                    {t.value === "comments" && unresolvedCount > 0 && (
-                      <span className="ml-1 rounded-full bg-primary px-1 text-[9px] text-white">{unresolvedCount}</span>
-                    )}
-                  </TabsTrigger>
-                ))}
-              </TabsList>
-            </div>
-
-            {/* PROMPT */}
-            <TabsContent value="prompt" className="min-h-0 flex-1 overflow-y-auto p-4">
-              <div className="flex flex-col gap-4">
-                {!hasGenerator && (
-                  <div className="rounded-lg border border-primary/25 bg-primary/[0.04] p-3 text-[12px]">
-                    <p className="text-foreground">No generator model is configured yet.</p>
-                    <p className="mt-1 text-muted-foreground">
-                      After you pick a generator, editing and section regeneration use the editor role (falling back
-                      to generator when unset).
-                    </p>
-                    <Link
-                      href="/app/settings/models"
-                      className="mt-2 inline-flex items-center gap-1 text-primary underline underline-offset-4"
-                    >
-                      <RiSettings3Line className="h-3.5 w-3.5" />
-                      Open Settings → Models
-                    </Link>
-                  </div>
-                )}
-                <div>
-                  <label htmlFor="prompt-input" className="label-caps">
-                    {sections.length === 0 ? "Generate this screen" : "Describe or change this screen"}
-                  </label>
-                  <Textarea
-                    id="prompt-input"
-                    value={promptInput}
-                    onChange={(e) => setPromptInput(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
-                        e.preventDefault()
-                        if (!streaming.active) void submitPrompt()
-                      }
-                    }}
-                    rows={5}
-                    maxLength={MAX_PROMPT_LENGTH}
-                    placeholder={
-                      sections.length === 0
-                        ? "A landing page for a Nairobi salon booking service with a hero, services, testimonials and booking CTA…"
-                        : "Make the hero more editorial, add a testimonial section below pricing, tighten the nav…"
-                    }
-                    className="mt-2 text-[13px] leading-relaxed"
-                    disabled={streaming.active || !hasGenerator}
-                  />
-                  <div className="mt-2 flex items-center justify-between gap-2">
-                    <span className="text-[10px] text-muted-foreground">⌘/Ctrl + Enter to run</span>
-                    <div className="flex items-center gap-2">
-                      {streaming.active && (
-                        <Button variant="ghost" size="sm" onClick={cancelStream}>
-                          Stop
-                        </Button>
-                      )}
-                      <Button
-                        className="btn-electric h-9 px-4 text-[12px]"
-                        onClick={() => void submitPrompt()}
-                        disabled={streaming.active || !hasGenerator || promptInput.trim().length < 2}
-                      >
-                        {streaming.active && streaming.mode !== "section"
-                          ? "Working…"
-                          : sections.length === 0
-                            ? "Generate"
-                            : "Apply change"}
-                      </Button>
-                    </div>
-                  </div>
-                </div>
-
-                {promptHistory.length > 0 && (
-                  <div className="border-t border-border pt-4">
-                    <h3 className="label-caps">Prompt history</h3>
-                    <div className="mt-2 space-y-1.5">
-                      {promptHistory.map((v) => (
-                        <button
-                          key={v.id}
-                          type="button"
-                          onClick={() => setPromptInput(v.prompt ?? "")}
-                          className="block w-full rounded-md border border-border px-2.5 py-2 text-left transition-colors hover:border-primary/40 hover:bg-accent/50"
-                        >
-                          <span className="line-clamp-2 text-[12px] text-foreground">{v.prompt}</span>
-                          <span className="mt-1 block text-[10px] text-muted-foreground">
-                            {v.kind} · {formatWhen(v.createdAt)}
-                          </span>
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                )}
-              </div>
-            </TabsContent>
-
-            {/* SECTION */}
-            <TabsContent value="section" className="min-h-0 flex-1 overflow-y-auto p-4">
-              {!selectedSection ? (
-                <div className="rounded-lg border border-dashed border-border p-4 text-[12px] text-muted-foreground">
-                  <p>Select a section in the outline on the left, or click a section in the preview.</p>
-                  {sections.length > 0 && (
-                    <div className="mt-3 flex flex-wrap gap-1.5">
-                      {sections.map((s) => (
-                        <button
-                          key={s.id}
-                          type="button"
-                          onClick={() => selectSection(s.id)}
-                          className="rounded-md border border-border bg-background px-2 py-1 font-mono text-[10px] hover:border-primary/40"
-                        >
-                          {s.id}
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              ) : (
-                <div className="flex flex-col gap-4">
-                  <div className="rounded-lg border border-primary/25 bg-primary/[0.04] px-3 py-2.5">
-                    <span className="label-caps">Selected section</span>
-                    <div className="mt-0.5 font-mono text-[12px] text-foreground">{selectedSection?.id}</div>
-                    {selectedSection?.label && (
-                      <div className="truncate text-[11px] text-muted-foreground">{selectedSection.label}</div>
-                    )}
-                  </div>
-
-                  <div>
-                    <h3 className="label-caps">Quick actions</h3>
-                    <div className="mt-2 grid grid-cols-2 gap-2">
-                      {QUICK_ACTIONS.map((action) => (
-                        <Button
-                          key={action}
-                          variant="outline"
-                          size="sm"
-                          className="justify-start text-[12px] font-normal"
-                          disabled={streaming.active || !hasGenerator}
-                          onClick={() => void runSection(action, action)}
-                        >
-                          {action}
-                        </Button>
-                      ))}
-                    </div>
-                  </div>
-
-                  <div>
-                    <label htmlFor="section-prompt" className="label-caps">
-                      Custom instruction
-                    </label>
-                    <Textarea
-                      id="section-prompt"
-                      value={sectionPrompt}
-                      onChange={(e) => setSectionPrompt(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
-                          e.preventDefault()
-                          if (!streaming.active) void runSection(sectionPrompt)
-                        }
-                      }}
-                      rows={4}
-                      placeholder="Turn this into a two-column split with a placeholder image on the right…"
-                      className="mt-2 text-[13px]"
-                      disabled={streaming.active || !hasGenerator}
-                    />
-                    <Button
-                      className="btn-electric mt-3 h-9 w-full text-[12px]"
-                      disabled={streaming.active || !hasGenerator || sectionPrompt.trim().length < 2}
-                      onClick={() => void runSection(sectionPrompt)}
-                    >
-                      {streaming.active && streaming.mode === "section" ? "Regenerating…" : "Regenerate section"}
-                    </Button>
-                    <p className="mt-2 text-[11px] text-muted-foreground">
-                      Only this section is replaced. Every other section stays byte-identical.
-                    </p>
-                  </div>
-                </div>
-              )}
-            </TabsContent>
-
-            {/* CODE */}
-            <TabsContent value="code" className="min-h-0 flex-1 overflow-y-auto p-4">
-              <div className="flex h-full flex-col gap-3">
-                <div className="flex items-center justify-between">
-                  <h3 className="label-caps">HTML</h3>
-                  <button
-                    type="button"
-                    className="text-[11px] text-muted-foreground underline underline-offset-4 hover:text-foreground"
-                    onClick={() => {
-                      setCodeHtml(html)
-                      setCodeCss(css)
-                    }}
-                  >
-                    Reset from screen
-                  </button>
-                </div>
-                <Textarea
-                  value={codeHtml}
-                  onChange={(e) => setCodeHtml(e.target.value)}
-                  spellCheck={false}
-                  className="min-h-[220px] flex-1 font-mono text-[11px] leading-relaxed"
-                  aria-label="Screen HTML"
-                />
-                <h3 className="label-caps">CSS</h3>
-                <Textarea
-                  value={codeCss}
-                  onChange={(e) => setCodeCss(e.target.value)}
-                  spellCheck={false}
-                  className="min-h-[140px] flex-1 font-mono text-[11px] leading-relaxed"
-                  aria-label="Screen CSS"
-                />
-                <div className="flex items-center gap-2">
-                  <Button
-                    className="btn-electric h-9 text-[12px]"
-                    onClick={() => void applyCode()}
-                    disabled={streaming.active || busy === "code"}
-                  >
-                    {busy === "code" ? "Applying…" : "Apply"}
-                  </Button>
-                  <span className="text-[11px] text-muted-foreground">
-                    Validated, sanitised and saved as a manual version.
-                  </span>
-                </div>
-              </div>
-            </TabsContent>
-
-            {/* VERSIONS */}
-            <TabsContent value="versions" className="min-h-0 flex-1 overflow-y-auto p-4">
-              <div className="mb-3 h-[220px] overflow-hidden rounded-lg border border-border bg-muted">
-                {hoverVersion ? (
-                  <>
-                    <PreviewFrame
-                      designSystem={project.designSystem}
-                      html={hoverVersion.html}
-                      css={hoverVersion.css}
-                      fidelity={fidelity}
-                      thumbnail
-                    />
-                    <div className="flex items-center justify-between px-2.5 py-1.5 text-[10px] text-muted-foreground">
-                      <span>Preview · {hoverVersion.kind}</span>
-                      <span>{formatWhen(hoverVersion.createdAt)}</span>
-                    </div>
-                  </>
-                ) : (
-                  <div className="flex h-full items-center justify-center text-[11px] text-muted-foreground">
-                    Hover a version to preview it
-                  </div>
-                )}
-              </div>
-              <div className="space-y-2">
-                {versions.length === 0 && (
-                  <p className="text-[12px] text-muted-foreground">No versions yet. Every generation, edit or manual change creates one.</p>
-                )}
-                {versions.map((version, index) => (
-                  <div
-                    key={version.id}
-                    onMouseEnter={() => setHoverVersion(version)}
-                    onMouseLeave={() => setHoverVersion(null)}
-                    className="rounded-lg border border-border p-3 transition-colors hover:border-primary/40"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-1.5">
-                        <Badge variant={index === 0 ? "default" : "secondary"} className="text-[10px]">
-                          {version.kind}
-                        </Badge>
-                        {index === 0 && <span className="text-[10px] text-primary">Latest</span>}
-                      </div>
-                      <span className="text-[10px] text-muted-foreground">{formatWhen(version.createdAt)}</span>
-                    </div>
-                    {version.prompt && (
-                      <p className="mt-1.5 line-clamp-2 text-[12px] text-foreground">{version.prompt}</p>
-                    )}
-                    <div className="mt-1.5 flex items-center justify-between gap-2">
-                      <span className="truncate font-mono text-[10px] text-muted-foreground">
-                        {version.model || "no model"}
-                      </span>
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        className="h-7 px-2 text-[11px]"
-                        disabled={streaming.active || index === 0 || busy === `restore:${version.id}`}
-                        onClick={() => void restoreVersion(version.id)}
-                      >
-                        <RiHistoryLine className="h-3 w-3" />
-                        {busy === `restore:${version.id}` ? "Restoring…" : "Restore"}
-                      </Button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </TabsContent>
-
-            {/* COMMENTS */}
-            <TabsContent value="comments" className="min-h-0 flex-1 overflow-y-auto p-4">
-              <div className="flex items-center justify-between gap-2">
-                <h3 className="label-caps">
-                  Client feedback · {unresolvedCount} open
-                </h3>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="h-7 px-2 text-[11px]"
-                  onClick={() => {
-                    void queryClient.invalidateQueries({ queryKey: ["comments", screenId] }).then(() => {
-                      router.refresh()
-                      toast.success("Refreshed feedback")
-                    })
-                  }}
-                >
-                  <RiRefreshLine className="h-3 w-3" />
-                  Refresh
-                </Button>
-              </div>
-              {rootComments.length === 0 ? (
-                <div className="mt-3 rounded-lg border border-dashed border-border p-4 text-[12px] text-muted-foreground">
-                  No client comments yet. Share this project from the Share tab to collect feedback and approvals.
-                </div>
-              ) : (
-                <div className="mt-3 space-y-3">
-                  {rootComments.map((comment) => {
-                    const replies = comments.filter((c) => c.parentId === comment.id)
-                    const highlighted = activeCommentId === comment.id
-                    return (
-                      <div
-                        key={comment.id}
-                        className={cn(
-                          "rounded-lg border p-3",
-                          highlighted ? "border-primary/50 bg-primary/[0.04]" : "border-border",
-                          comment.status === "resolved" && "opacity-70"
-                        )}
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-[12px] font-normal text-foreground">{comment.authorName}</span>
-                          <span className="text-[10px] text-muted-foreground">{formatWhen(comment.createdAt)}</span>
-                        </div>
-                        <p className="mt-1.5 text-[12px] leading-relaxed text-foreground whitespace-pre-wrap">{comment.body}</p>
-                        <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[10px] text-muted-foreground">
-                          {comment.sectionId && (
-                            <span className="rounded border border-border px-1.5 py-0.5 font-mono">§ {comment.sectionId}</span>
-                          )}
-                          {comment.x !== null && comment.y !== null && (
-                            <span className="rounded border border-border px-1.5 py-0.5">
-                              pin {Math.round(comment.x * 100)}%, {Math.round(comment.y * 100)}%
-                            </span>
-                          )}
-                          {comment.status === "resolved" && (
-                            <span className="inline-flex items-center gap-0.5 text-emerald-700 dark:text-emerald-400">
-                              <RiCheckLine className="h-3 w-3" /> Resolved
-                            </span>
-                          )}
-                        </div>
-
-                        {replies.length > 0 && (
-                          <div className="mt-2.5 space-y-2 border-l-2 border-border pl-3">
-                            {replies.map((reply) => (
-                              <div key={reply.id}>
-                                <div className="flex items-center gap-2 text-[11px]">
-                                  <span className="text-foreground">{reply.authorName}</span>
-                                  <span className="text-[10px] text-muted-foreground">{formatWhen(reply.createdAt)}</span>
-                                </div>
-                                <p className="text-[12px] text-muted-foreground">{reply.body}</p>
-                              </div>
-                            ))}
-                          </div>
-                        )}
-
-                        <div className="mt-3 flex items-center gap-2">
-                          <input
-                            value={replyDrafts[comment.id] ?? ""}
-                            onChange={(e) =>
-                              setReplyDrafts((prev) => ({ ...prev, [comment.id]: e.target.value }))
-                            }
-                            onKeyDown={(e) => {
-                              if (e.key === "Enter") {
-                                e.preventDefault()
-                                void addCommentAction(comment.id, "reply")
-                              }
-                            }}
-                            placeholder="Reply as owner…"
-                            className="h-8 min-w-0 flex-1 rounded-md border border-border bg-background px-2.5 text-[12px] outline-none focus:border-primary"
-                          />
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            className="h-8 px-2 text-[11px]"
-                            disabled={busy === `reply:${comment.id}`}
-                            onClick={() => void addCommentAction(comment.id, "reply")}
-                          >
-                            Reply
-                          </Button>
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            className="h-8 px-2 text-[11px]"
-                            disabled={busy === `resolve:${comment.id}` || busy === `reopen:${comment.id}`}
-                            onClick={() =>
-                              void addCommentAction(comment.id, comment.status === "resolved" ? "reopen" : "resolve")
-                            }
-                          >
-                            {comment.status === "resolved" ? "Reopen" : "Resolve"}
-                          </Button>
-                        </div>
-                      </div>
-                    )
-                  })}
-                </div>
-              )}
-            </TabsContent>
-          </Tabs>
-        </ResizablePanel>
-      </ResizablePanelGroup>
+      {isMobile ? (
+        <div className="flex flex-1 flex-col overflow-y-auto">
+          <section className="flex h-[460px] shrink-0 flex-col overflow-hidden border-b border-border bg-muted">
+            {centerPanelContent}
+          </section>
+          <section className="flex shrink-0 flex-col overflow-hidden border-b border-border bg-card">
+            {leftPanelContent}
+          </section>
+          <section className="flex h-[72svh] min-h-[560px] shrink-0 flex-col overflow-hidden bg-card">
+            {rightPanelContent}
+          </section>
+        </div>
+      ) : (
+        <ResizablePanelGroup className="min-h-0 flex-1">
+          <ResizablePanel defaultSize="18" minSize="14" className="flex min-w-[210px] flex-col overflow-hidden bg-card">
+            {leftPanelContent}
+          </ResizablePanel>
+          <ResizableHandle />
+          <ResizablePanel defaultSize="57" minSize="35" className="flex min-w-0 flex-col overflow-hidden bg-muted">
+            {centerPanelContent}
+          </ResizablePanel>
+          <ResizableHandle />
+          <ResizablePanel defaultSize="25" minSize="20" className="flex min-w-[300px] flex-col overflow-hidden bg-card">
+            {rightPanelContent}
+          </ResizablePanel>
+        </ResizablePanelGroup>
+      )}
     </div>
   )
 }

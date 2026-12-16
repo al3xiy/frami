@@ -2,15 +2,18 @@ import { z } from "zod"
 import { getApiUser } from "@/lib/session"
 import { getOwnedScreenWithProject } from "@/lib/access"
 import { saveScreenVersion, touchProject } from "@/lib/screens/save"
-import { streamTextWithFallback } from "@/lib/ai/fallback"
+import { friendlyAiError, streamTextWithFallback } from "@/lib/ai/fallback"
+import { ensureAutoConfigured } from "@/lib/ai/auto"
 import { roleAvailable } from "@/lib/ai/role-check"
 import { buildEditMessages, buildSectionMessages } from "@/lib/ai/prompts"
-import { extractFragment, extractStyleBlocks, sanitizeFullScreen, sanitizeScreenHtml } from "@/lib/html/sanitize"
+import { extractFragment, extractStyleBlocks, sanitizeFullScreen, sanitizeScreenCss, sanitizeScreenHtml } from "@/lib/html/sanitize"
 import { extractSectionIds, getSection, hasSections, replaceSection, scanSections } from "@/lib/html/sections"
 import { parseDesignSystem } from "@/lib/design/presets"
 import { MAX_OUTPUT_TOKENS, MAX_PROMPT_LENGTH } from "@/config/app"
 import { acquireInFlight, getDailyGenerationLimit, getDailyUsage, incrementDailyUsage, releaseInFlight } from "@/lib/limits"
 import { jsonError, ndjsonResponse } from "@/lib/http/ndjson"
+import { generateArtifactSpec } from "@/lib/render/generate-spec"
+import { renderArtifact } from "@/lib/render/render"
 
 export const runtime = "nodejs"
 export const maxDuration = 120
@@ -52,8 +55,14 @@ export async function POST(request: Request) {
     }
   }
 
+  try {
+    await ensureAutoConfigured(user.id)
+  } catch (err) {
+    const friendly = friendlyAiError(err)
+    return jsonError(friendly.status, friendly.message, friendly.code)
+  }
   if (!(await roleAvailable(user.id, "editor"))) {
-    return jsonError(409, "No editor or generator model is configured. Open Settings → Models.", "no_model_configured")
+    return jsonError(409, "No editor or generator model is available. Refresh models in Settings → Models.", "no_model_configured")
   }
 
   const limit = getDailyGenerationLimit()
@@ -94,8 +103,67 @@ export async function POST(request: Request) {
     })
   }
 
+  const existingSpec = (screen as { spec?: unknown }).spec ?? null
+  const specViews = existingSpec && typeof existingSpec === "object"
+    ? (existingSpec as { views?: { id?: string; name?: string }[] }).views ?? []
+    : []
+  const sectionViewId = input.mode === "section" && input.sectionId ? input.sectionId.replace(/^view-/, "") : null
+  const specSectionView = sectionViewId ? specViews.find((v) => v?.id === sectionViewId) : null
+  const canSpecEdit = Boolean(existingSpec) && (input.mode === "edit" || (input.mode === "section" && specSectionView))
+
   return ndjsonResponse(async (send, signal) => {
     try {
+      // Structured edit: update the artifact spec first, then re-render with the studio system.
+      if (canSpecEdit && existingSpec) {
+        try {
+          send({ type: "status", message: input.mode === "section" ? "Reworking this view…" : "Reworking the artifact…" })
+          const specInstruction =
+            input.mode === "section" && specSectionView
+              ? `Focus on the "${specSectionView.name || specSectionView.id}" view (id "${specSectionView.id}"). Apply this change to that view's blocks, content and visuals while keeping it fully functional, rich and consistent with the rest: ${instruction}`
+              : instruction
+          const specResult = await generateArtifactSpec({
+            userId: user.id,
+            projectName: project.name,
+            projectDescription: project.description,
+            designSystem,
+            fidelity: project.fidelity,
+            device: screen.device,
+            artifactName: screen.name,
+            prompt: input.prompt || instruction,
+            editInstruction: specInstruction,
+            currentSpec: existingSpec,
+          })
+          const rendered = renderArtifact(specResult.spec, designSystem)
+          const html = sanitizeScreenHtml(rendered.html)
+          const css = sanitizeScreenCss(rendered.css)
+          if (!hasSections(html)) throw new Error("Edited artifact had no sections")
+          const version = await saveScreenVersion({
+            screenId: screen.id,
+            html,
+            css,
+            spec: specResult.spec,
+            prompt: instruction,
+            kind: input.mode === "section" ? "section" : "edit",
+            model: specResult.modelId,
+          })
+          await incrementDailyUsage(user.id)
+          await touchProject(project.id)
+          send({
+            type: "done",
+            screenId: screen.id,
+            versionId: version.id,
+            model: specResult.modelId,
+            html,
+            css,
+            kind: input.mode === "section" ? "section" : "edit",
+          })
+          return
+        } catch (specErr) {
+          if (signal.aborted) throw specErr
+          send({ type: "status", message: "Applying a live HTML edit…" })
+        }
+      }
+
       const result = await streamTextWithFallback({
         userId: user.id,
         role: "editor",
@@ -150,6 +218,7 @@ export async function POST(request: Request) {
         screenId: screen.id,
         html: finalHtml,
         css: finalCss,
+        spec: null,
         prompt: instruction,
         kind: input.mode === "section" ? "section" : "edit",
         model: result.modelId,

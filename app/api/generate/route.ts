@@ -3,14 +3,18 @@ import { getApiUser } from "@/lib/session"
 import { getOwnedProject, getOwnedScreenWithProject } from "@/lib/access"
 import { createScreen, saveScreenVersion, touchProject } from "@/lib/screens/save"
 import { getActiveRoleChain } from "@/lib/ai/models"
-import { streamTextWithFallback } from "@/lib/ai/fallback"
+import { friendlyAiError, streamTextWithFallback } from "@/lib/ai/fallback"
+import { autoAssignBestModels } from "@/lib/ai/auto"
 import { buildGenerateMessages } from "@/lib/ai/prompts"
-import { sanitizeFullScreen } from "@/lib/html/sanitize"
+import { generateDesignBrief } from "@/lib/ai/design-director"
+import { sanitizeFullScreen, sanitizeScreenCss, sanitizeScreenHtml } from "@/lib/html/sanitize"
 import { hasSections } from "@/lib/html/sections"
 import { parseDesignSystem } from "@/lib/design/presets"
 import { MAX_OUTPUT_TOKENS, MAX_PROMPT_LENGTH } from "@/config/app"
 import { acquireInFlight, getDailyGenerationLimit, getDailyUsage, incrementDailyUsage, releaseInFlight } from "@/lib/limits"
 import { jsonError, ndjsonResponse } from "@/lib/http/ndjson"
+import { generateArtifactSpec } from "@/lib/render/generate-spec"
+import { renderArtifact } from "@/lib/render/render"
 
 export const runtime = "nodejs"
 export const maxDuration = 120
@@ -21,6 +25,7 @@ const bodySchema = z.object({
   prompt: z.string().trim().min(2).max(MAX_PROMPT_LENGTH),
   name: z.string().trim().min(1).max(80).optional(),
   device: z.enum(["desktop", "tablet", "mobile"]).optional(),
+  mode: z.enum(["screen", "workflow", "system"]).optional(),
 })
 
 export async function POST(request: Request) {
@@ -51,11 +56,20 @@ export async function POST(request: Request) {
     device = owned.screen.device as typeof device
   }
 
-  const chain = await getActiveRoleChain(user.id, "generator")
+  let chain = await getActiveRoleChain(user.id, "generator")
+  if (chain.length === 0) {
+    try {
+      await autoAssignBestModels(user.id, { force: false })
+      chain = await getActiveRoleChain(user.id, "generator")
+    } catch (err) {
+      const friendly = friendlyAiError(err)
+      return jsonError(friendly.status, friendly.message, friendly.code)
+    }
+  }
   if (chain.length === 0) {
     return jsonError(
       409,
-      "No generator model is configured yet. Open Settings → Models, refresh models, pick a generator, then try again.",
+      "No chat models were found at your AI provider. Check AI_API_KEY / AI_BASE_URL or refresh models in Settings → Models.",
       "no_model_configured"
     )
   }
@@ -86,56 +100,123 @@ export async function POST(request: Request) {
   }
 
   const designSystem = parseDesignSystem(project.designSystem)
-  const { system, prompt } = buildGenerateMessages({
-    projectName: project.name,
-    projectDescription: project.description,
-    designSystem,
-    fidelity: project.fidelity,
-    device,
-    screenName,
-    prompt: input.prompt,
-  })
-
   const finalScreenId = screenId
 
   return ndjsonResponse(async (send, signal) => {
     try {
-      const result = await streamTextWithFallback({
-        userId: user.id,
-        role: "generator",
-        kind: "generate",
-        system,
-        prompt,
-        maxOutputTokens: MAX_OUTPUT_TOKENS,
-        abortSignal: signal,
-        onDelta: (chunk) => send({ type: "delta", text: chunk }),
-      })
-
-      const { html, css } = sanitizeFullScreen(result.text)
-      if (!hasSections(html)) {
-        throw new Error("The model output did not contain any valid data-section blocks after sanitising. Try rephrasing your prompt.")
+      // Primary pipeline: AI produces a structured artifact spec; Frami renders it
+      // with its high-craft design system so the UI is consistently professional.
+      send({ type: "status", message: "Designing the product experience…" })
+      let usedStructured = false
+      try {
+        const specResult = await generateArtifactSpec({
+          userId: user.id,
+          projectName: project.name,
+          projectDescription: project.description,
+          designSystem,
+          fidelity: project.fidelity,
+          device,
+          artifactName: screenName,
+          prompt: input.prompt,
+          mode: input.mode,
+        })
+        const rendered = renderArtifact(specResult.spec, designSystem)
+        const html = sanitizeScreenHtml(rendered.html)
+        const css = sanitizeScreenCss(rendered.css)
+        if (!hasSections(html)) throw new Error("Rendered artifact had no sections")
+        const version = await saveScreenVersion({
+          screenId: finalScreenId,
+          html,
+          css,
+          spec: specResult.spec,
+          prompt: input.prompt,
+          kind: "generate",
+          model: specResult.modelId,
+        })
+        await incrementDailyUsage(user.id)
+        await touchProject(project.id)
+        usedStructured = true
+        send({
+          type: "done",
+          screenId: finalScreenId,
+          versionId: version.id,
+          model: specResult.modelId,
+          html,
+          css,
+          spec: specResult.spec,
+          kind: "generate",
+        })
+      } catch (specErr) {
+        if (signal.aborted) throw specErr
+        // Fallback: free-form interactive HTML stream (keeps generation working if JSON spec fails).
+        send({ type: "status", message: "Using live HTML stream…" })
       }
 
-      const version = await saveScreenVersion({
-        screenId: finalScreenId,
-        html,
-        css,
-        prompt: input.prompt,
-        kind: "generate",
-        model: result.modelId,
-      })
-      await incrementDailyUsage(user.id)
-      await touchProject(project.id)
+      if (!usedStructured) {
+        send({ type: "status", message: "Choosing a design direction…" })
+        const designBrief = await generateDesignBrief({
+          userId: user.id,
+          projectName: project.name,
+          projectDescription: project.description,
+          designSystem,
+          fidelity: project.fidelity,
+          device,
+          artifactName: screenName,
+          prompt: input.prompt,
+          mode: input.mode,
+        })
+        send({ type: "status", message: "Designing your interactive mockup…" })
 
-      send({
-        type: "done",
-        screenId: finalScreenId,
-        versionId: version.id,
-        model: result.modelId,
-        html,
-        css,
-        kind: "generate",
-      })
+        const { system, prompt } = buildGenerateMessages({
+          projectName: project.name,
+          projectDescription: project.description,
+          designSystem,
+          fidelity: project.fidelity,
+          device,
+          screenName,
+          prompt: input.prompt,
+          mode: input.mode,
+          designBrief,
+        })
+
+        const result = await streamTextWithFallback({
+          userId: user.id,
+          role: "generator",
+          kind: "generate",
+          system,
+          prompt,
+          maxOutputTokens: MAX_OUTPUT_TOKENS,
+          abortSignal: signal,
+          onDelta: (chunk) => send({ type: "delta", text: chunk }),
+        })
+
+        const { html, css } = sanitizeFullScreen(result.text)
+        if (!hasSections(html)) {
+          throw new Error("The model output did not contain any valid data-section blocks after sanitising. Try rephrasing your prompt.")
+        }
+
+        const version = await saveScreenVersion({
+          screenId: finalScreenId,
+          html,
+          css,
+          spec: null,
+          prompt: input.prompt,
+          kind: "generate",
+          model: result.modelId,
+        })
+        await incrementDailyUsage(user.id)
+        await touchProject(project.id)
+
+        send({
+          type: "done",
+          screenId: finalScreenId,
+          versionId: version.id,
+          model: result.modelId,
+          html,
+          css,
+          kind: "generate",
+        })
+      }
     } finally {
       releaseInFlight(user.id)
     }

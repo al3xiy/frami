@@ -53,6 +53,7 @@ export async function saveScreenVersion(input: {
   screenId: string
   html: string
   css: string
+  spec?: unknown | null
   prompt?: string | null
   kind: VersionKind
   model?: string | null
@@ -64,6 +65,7 @@ export async function saveScreenVersion(input: {
         screenId: input.screenId,
         html: input.html,
         css: input.css,
+        spec: input.spec ?? null,
         prompt: input.prompt ?? null,
         kind: input.kind,
         model: input.model ?? null,
@@ -75,6 +77,7 @@ export async function saveScreenVersion(input: {
       .set({
         html: input.html,
         css: input.css,
+        spec: input.spec ?? null,
         currentVersionId: version.id,
         updatedAt: new Date(),
       })
@@ -105,6 +108,7 @@ export async function restoreVersion(screenId: string, versionId: string) {
     screenId,
     html: version.html,
     css: version.css,
+    spec: version.spec ?? null,
     prompt: version.prompt ? `Restored version: ${version.prompt}` : "Restored previous version",
     kind: "restore",
     model: version.model,
@@ -135,13 +139,14 @@ export async function duplicateScreenRow(screenId: string, projectId: string) {
   })
   const [updated] = await db
     .update(screens)
-    .set({ html: original.html, css: original.css, updatedAt: new Date() })
+    .set({ html: original.html, css: original.css, spec: original.spec ?? null, updatedAt: new Date() })
     .where(eq(screens.id, created.id))
     .returning()
   await saveScreenVersion({
     screenId: created.id,
     html: original.html,
     css: original.css,
+    spec: original.spec ?? null,
     prompt: `Duplicated from ${original.name}`,
     kind: "manual",
     model: null,

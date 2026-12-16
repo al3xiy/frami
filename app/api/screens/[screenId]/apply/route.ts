@@ -37,6 +37,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ scr
     screenId,
     html,
     css,
+    spec: null,
     prompt: "Manual code edit",
     kind: "manual",
     model: null,

@@ -118,13 +118,59 @@ const SAFE_STYLE_PROPS: Record<string, RegExp[]> = {
   position: [/^(relative|absolute|sticky|static|fixed)$/i],
 }
 
+const JS_BLOCKLIST: RegExp[] = [
+  /\bfetch\s*\(/i,
+  /\bXMLHttpRequest\b/i,
+  /\bWebSocket\b/i,
+  /\bEventSource\b/i,
+  /\bsendBeacon\b/i,
+  /\bimport\s*\(/i,
+  /\beval\s*\(/i,
+  /\bnew\s+Function\b/i,
+  /\bdocument\.cookie\b/i,
+  /\bwindow\.top\b/i,
+  /\bwindow\.parent\b/i,
+  /\bwindow\.opener\b/i,
+  /\bwindow\.open\s*\(/i,
+  /\blocalStorage\b/i,
+  /\bsessionStorage\b/i,
+  /\balert\s*\(/i,
+  /\bconfirm\s*\(/i,
+  /\bprompt\s*\(/i,
+  /\blocation\s*(?:\.href)?\s*=(?!=)/i,
+  /\bhistory\.(?:pushState|replaceState)\b/i,
+]
+
+/**
+ * Keep inline vanilla JS for interactive artifacts, but reject scripts that
+ * reach the network, execute dynamic code, touch browser storage/dialogs or
+ * try to escape the sandbox. Generated artifacts use plain DOM + in-memory state.
+ */
+export function sanitizeInlineJs(code: string): string {
+  if (!code || !code.trim()) return ""
+  const input = code.slice(0, 90_000)
+  for (const pattern of JS_BLOCKLIST) {
+    if (pattern.test(input)) return ""
+  }
+  return input.replace(/<\/script/gi, "<\\/script").trim()
+}
+
 export type SanitizeOptions = {
   allowedTags?: string[]
 }
 
 export function sanitizeScreenHtml(html: string): string {
   if (!html) return ""
-  const cleaned = sanitizeHtml(html, {
+  const scripts: string[] = []
+  const withoutScripts = html.replace(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi, (_match, attrs: string, code: string) => {
+    // External scripts are never allowed; inline scripts are filtered by sanitizeInlineJs.
+    if (/\bsrc\s*=/i.test(attrs)) return ""
+    const safe = sanitizeInlineJs(String(code))
+    if (safe) scripts.push(safe)
+    return ""
+  })
+  const strippedHtml = withoutScripts.replace(/<\/?script\b[^>]*>/gi, "")
+  const cleaned = sanitizeHtml(strippedHtml, {
     allowedTags: ALLOWED_TAGS,
     allowedAttributes: {
       "*": [
@@ -143,9 +189,9 @@ export function sanitizeScreenHtml(html: string): string {
       a: ["name", "href"],
       img: ["src", "alt", "width", "height", "loading"],
       source: ["src", "type"],
-      input: ["type", "name", "placeholder", "disabled", "checked", "readonly", "value", "min", "max", "step", "inputmode"],
-      textarea: ["name", "placeholder", "disabled", "readonly", "rows", "cols"],
-      select: ["name", "disabled", "multiple"],
+      input: ["type", "name", "placeholder", "disabled", "checked", "readonly", "value", "min", "max", "step", "inputmode", "required", "autocomplete", "minlength", "maxlength", "pattern"],
+      textarea: ["name", "placeholder", "disabled", "readonly", "rows", "cols", "required", "minlength", "maxlength"],
+      select: ["name", "disabled", "multiple", "required"],
       option: ["value", "selected", "disabled"],
       button: ["type", "disabled", "name", "value"],
       form: ["novalidate"],
@@ -180,6 +226,13 @@ export function sanitizeScreenHtml(html: string): string {
     allowProtocolRelative: false,
     disallowedTagsMode: "discard",
     transformTags: {
+      "*": (tagName, attribs) => {
+        const next = { ...attribs }
+        for (const boolAttr of ["hidden", "open", "novalidate", "disabled", "checked", "selected", "readonly", "required", "multiple"]) {
+          if (boolAttr in next) next[boolAttr] = boolAttr
+        }
+        return { tagName, attribs: next }
+      },
       form: (tagName, attribs) => {
         const next = { ...attribs }
         delete next.action
@@ -198,9 +251,11 @@ export function sanitizeScreenHtml(html: string): string {
   })
 
   // Second pass as belt-and-braces: strip event handlers and javascript: URLs anywhere.
-  return cleaned
+  const sanitized = cleaned
     .replace(/\son[a-z]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, "")
     .replace(/(href|src)\s*=\s*(["'])\s*javascript:[^"']*\2/gi, "")
+  const scriptTags = scripts.map((js) => `<script>${js}</script>`).join("\n")
+  return scriptTags ? `${sanitized}\n${scriptTags}` : sanitized
 }
 
 const ALLOWED_ATRULES = new Set(["media", "keyframes", "supports"])
@@ -318,6 +373,8 @@ export function extractStyleBlocks(raw: string): { html: string; css: string } {
 /** Remove markdown fences or leading prose a model may wrap around the fragment. */
 export function extractFragment(raw: string): string {
   let text = raw.trim()
+  // Reasoning models may emit <think>...</think> blocks before the actual fragment.
+  text = text.replace(/<think\b[^>]*>[\s\S]*?<\/think>/gi, "").trim()
   const fence = text.match(/```(?:html|css)?\s*([\s\S]*?)```/i)
   if (fence) {
     text = fence[1].trim()
@@ -329,11 +386,24 @@ export function extractFragment(raw: string): string {
   return text.trim()
 }
 
+function normalizeArtifactBody(html: string): string {
+  // Keep head scripts (they are moved to the end by sanitizeScreenHtml), drop other head metadata.
+  let working = html.replace(/<head\b[^>]*>([\s\S]*?)<\/head>/gi, (_match, inner: string) => {
+    const scripts = inner.match(/<script\b[^>]*>[\s\S]*?<\/script>/gi)
+    return scripts ? scripts.join("\n") : ""
+  })
+  working = working
+    .replace(/<\/?html\b[^>]*>/gi, "")
+    .replace(/<\/?body\b[^>]*>/gi, "")
+    .replace(/<!doctype[^>]*>/gi, "")
+  return working.trim()
+}
+
 export function splitAndSanitize(raw: string): { html: string; css: string } {
   const fragment = extractFragment(raw)
   const { html, css } = extractStyleBlocks(fragment)
   return {
-    html: sanitizeScreenHtml(html),
+    html: sanitizeScreenHtml(normalizeArtifactBody(html)),
     css: sanitizeScreenCss(css),
   }
 }
@@ -342,7 +412,7 @@ export function sanitizeFullScreen(raw: string): { html: string; css: string } {
   const fragment = extractFragment(raw)
   const { html, css } = extractStyleBlocks(fragment)
   return {
-    html: sanitizeScreenHtml(html),
+    html: sanitizeScreenHtml(normalizeArtifactBody(html)),
     css: sanitizeScreenCss(css),
   }
 }

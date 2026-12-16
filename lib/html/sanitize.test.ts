@@ -122,10 +122,45 @@ describe("fragment extraction", () => {
     expect(out.html).not.toContain("<style")
   })
 
+  it("strips reasoning blocks emitted by reasoning models", () => {
+    const raw = "<think>Let me plan the layout first...</think>\n<style>.a { color: var(--primary); }</style>\n<section data-section=\"hero\"><h1>Real output</h1></section>"
+    const out = splitAndSanitize(raw)
+    expect(out.html).toContain("Real output")
+    expect(out.html).not.toContain("Let me plan")
+    expect(out.html).not.toContain("<think")
+  })
+
   it("strips dangerous content end to end", () => {
-    const out = sanitizeFullScreen(`<style>@import url(https://x.test/a.css); body { color: red; }</style><section data-section="a"><script>x()</script><p>Safe</p></section>`)
+    const out = sanitizeFullScreen(`<style>@import url(https://x.test/a.css); body { color: red; }</style><section data-section="a"><p>Safe</p></section><script>fetch("https://evil.test")</script>`)
     expect(out.css).not.toContain("@import")
-    expect(out.html).not.toContain("script")
+    expect(out.html).not.toContain("fetch")
+    expect(out.html).not.toContain("<script")
     expect(out.html).toContain("Safe")
+  })
+
+  it("preserves safe inline vanilla JS for functional artifacts while stripping external/dangerous scripts", () => {
+    const raw = `<!doctype html><html><head><style>.x{color:var(--primary)}</style></head><body>
+      <section data-section="hero"><button id="go" type="button">Go</button><p id="out">Hello</p></section>
+      <script src="https://evil.test/x.js"></script>
+      <script>
+        (function () {
+          var btn = document.getElementById("go");
+          if (btn) btn.addEventListener("click", function () {
+            var out = document.getElementById("out");
+            if (out) out.textContent = "Clicked";
+          });
+        })();
+      </script>
+      <script>eval("1")</script>
+      <script>localStorage.setItem("a", "b")</script>
+    </body></html>`
+    const out = sanitizeFullScreen(raw)
+    expect(out.html).toContain('id="go"')
+    expect(out.html).toContain("addEventListener")
+    expect(out.html).toContain("Clicked")
+    expect(out.html).not.toContain("evil.test")
+    expect(out.html).not.toContain("eval(")
+    expect(out.html).not.toContain("localStorage")
+    expect((out.html.match(/<script/g) || []).length).toBe(1)
   })
 })

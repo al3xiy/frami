@@ -23,6 +23,7 @@ import { toast } from "sonner"
 import {
   RiAddLine,
   RiDeleteBinLine,
+  RiDownload2Line,
   RiLinksLine,
   RiPlayLine,
   RiRefreshLine,
@@ -322,11 +323,11 @@ export function FlowWorkspace({
     }
   }
 
-  async function consumeGeneration(screenId: string, prompt: string, signal: AbortSignal) {
+  async function consumeGeneration(screenId: string, prompt: string, signal: AbortSignal, mode: "workflow" | "system" | "screen" = "workflow") {
     const res = await fetch("/api/generate", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ projectId, screenId, prompt }),
+      body: JSON.stringify({ projectId, screenId, prompt, mode }),
       signal,
     })
     if (!res.ok) {
@@ -359,51 +360,66 @@ export function FlowWorkspace({
   }
 
   async function planAndGenerate() {
-    if (workflow.trim().length < 4) {
+    const promptText = workflow.trim()
+    if (promptText.length < 4) {
       toast.error("Describe the workflow, e.g. “signup, onboarding, dashboard”.")
       return
     }
     setPlanning(true)
+    const controller = new AbortController()
+    abortRef.current = controller
     try {
-      const res = await fetch("/api/flow-plan", {
+      const words = promptText.replace(/[^a-zA-Z0-9\s]/g, " ").trim().split(/\s+/).filter(Boolean).slice(0, 3)
+      const name = `${words.map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(" ") || "Interactive"} workflow`.slice(0, 60)
+      setQueue({ total: 1, done: 0, current: name, running: true })
+      const createRes = await fetch(`/api/projects/${projectId}/screens`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ projectId, workflow: workflow.trim() }),
+        body: JSON.stringify({ name, device: "desktop" }),
       })
-      const data = await res.json()
-      if (!res.ok) {
-        toast.error(data.error || "Could not plan the flow.")
-        return
-      }
-      const plannedScreens = data.screens as { id: string; name: string; slug: string; purpose: string; keySections: string[]; index: number }[]
+      const createData = await createRes.json()
+      if (!createRes.ok) throw new Error(createData.error || "Could not create the workflow artifact.")
+      const screenId = createData.screen.id as string
+      await consumeGeneration(screenId, promptText, controller.signal, "workflow")
       setWorkflow("")
-      setSelectedFlowId(data.flowId)
-      router.refresh()
-      const controller = new AbortController()
-      abortRef.current = controller
-      setQueue({ total: plannedScreens.length, done: 0, current: plannedScreens[0]?.name ?? null, running: true })
-      for (let i = 0; i < plannedScreens.length; i++) {
-        if (controller.signal.aborted) break
-        const s = plannedScreens[i]
-        setQueue({ total: plannedScreens.length, done: i, current: s.name, running: true })
-        const prompt = `Design the "${s.name}" screen for this product. Purpose: ${s.purpose}. Include these sections: ${s.keySections.join(", ")}.`
-        try {
-          await consumeGeneration(s.id, prompt, controller.signal)
-        } catch (err) {
-          if (controller.signal.aborted) break
-          toast.error(`${s.name}: ${err instanceof Error ? err.message : "generation failed"}`)
+      setQueue({ total: 1, done: 1, current: null, running: true })
+      // Create/refresh a flow containing this artifact so it is playable on the canvas.
+      const flowRes = await fetch(`/api/projects/${projectId}/flows`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: `${name}` }),
+      })
+      if (flowRes.ok) {
+        const flowData = await flowRes.json()
+        const created: FlowItem = {
+          id: flowData.flow.id,
+          name: flowData.flow.name,
+          createdAt: flowData.flow.createdAt,
+          nodes: (flowData.nodes as { id: string; screenId: string; x: number; y: number }[]).map((n) => ({
+            id: n.id,
+            screenId: n.screenId,
+            x: n.x,
+            y: n.y,
+          })),
+          edges: [],
         }
-        setQueue({ total: plannedScreens.length, done: i + 1, current: i + 1 < plannedScreens.length ? plannedScreens[i + 1].name : null, running: true })
+        setFlows((prev) => [...prev, created])
+        setSelectedFlowId(created.id)
       }
-      const canceled = controller.signal.aborted
-      setQueue((prev) => (prev ? { ...prev, running: false, current: null } : null))
-      abortRef.current = null
+      setQueue({ total: 1, done: 1, current: null, running: false })
+      toast.success("Workflow artifact generated")
       router.refresh()
-      if (!canceled) toast.success(`Generated ${plannedScreens.length} screen${plannedScreens.length === 1 ? "" : "s"}`)
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Could not plan the flow.")
+      if (controller.signal.aborted) {
+        setQueue((prev) => (prev ? { ...prev, running: false, current: null } : prev))
+        toast.message("Generation stopped")
+      } else {
+        setQueue((prev) => (prev ? { ...prev, running: false, current: null } : prev))
+        toast.error(err instanceof Error ? err.message : "Could not generate the workflow.")
+      }
     } finally {
       setPlanning(false)
+      abortRef.current = null
     }
   }
 
@@ -444,11 +460,12 @@ export function FlowWorkspace({
           <div>
             <div className="flex items-center gap-2">
               <RiSparklingLine className="h-4 w-4 text-primary" />
-              <h2 className="font-display text-[26px] font-normal">Plan a workflow</h2>
+              <h2 className="font-display text-[26px] font-normal">Generate a workflow artifact</h2>
             </div>
             <p className="mt-1 max-w-2xl text-[13px] text-muted-foreground">
-              Describe a journey in plain language. The planner creates linked screens, then each screen is
-              generated one at a time to stay inside provider rate limits.
+              Describe a journey in plain language. Frami builds ONE interactive HTML artifact with every view,
+              button, modal and form wired up — press through the whole flow inside the file and download it for a
+              real browser.
             </p>
           </div>
         </div>
@@ -456,7 +473,7 @@ export function FlowWorkspace({
           <Textarea
             value={workflow}
             onChange={(e) => setWorkflow(e.target.value)}
-            placeholder="signup, onboarding, dashboard — for a Nairobi salon booking service"
+            placeholder="e.g. A working booking workflow: landing, choose service, pick stylist, confirm — for a Nairobi salon"
             rows={2}
             className="flex-1"
             disabled={planning || Boolean(queue?.running)}
@@ -466,7 +483,7 @@ export function FlowWorkspace({
             onClick={() => void planAndGenerate()}
             disabled={planning || Boolean(queue?.running)}
           >
-            {planning ? "Planning…" : "Plan & generate"}
+            {planning ? "Designing artifact…" : "Generate workflow"}
           </Button>
         </div>
         {queue && (
@@ -474,10 +491,10 @@ export function FlowWorkspace({
             <div className="flex flex-wrap items-center justify-between gap-2 text-[13px]">
               <span>
                 {queue.running
-                  ? queue.current
-                    ? `Generating ${queue.done + 1} of ${queue.total}: ${queue.current}`
-                    : "Finishing…"
-                  : `Stopped at ${queue.done} of ${queue.total}`}
+                  ? `Designing interactive artifact${queue.current ? `: ${queue.current}` : "…"}`
+                  : queue.done === queue.total && queue.total > 0
+                    ? "Interactive artifact ready"
+                    : "Stopped"}
               </span>
               {queue.running && (
                 <Button variant="ghost" size="sm" onClick={cancelQueue}>
@@ -545,6 +562,12 @@ export function FlowWorkspace({
                 <RiPlayLine className="h-3.5 w-3.5" />
                 Play flow
               </Button>
+              <Button variant="outline" size="sm" asChild>
+                <a href={`/api/flows/${selectedFlow.id}/download`} download>
+                  <RiDownload2Line className="h-3.5 w-3.5" />
+                  HTML files
+                </a>
+              </Button>
             </div>
             <div className="flex items-center gap-2">
               <Button variant="ghost" size="sm" onClick={() => router.refresh()}>
@@ -561,7 +584,7 @@ export function FlowWorkspace({
             {selectedFlow.nodes.length === 0 ? (
               <div className="flex h-full flex-col items-center justify-center gap-3 text-center">
                 <p className="text-[13px] text-muted-foreground">
-                  This flow has no screens. Generate screens in the Screens tab, then create a new flow.
+                  This flow has no HTML files. Generate files in the HTML files tab, then create a new flow.
                 </p>
               </div>
             ) : (
@@ -599,7 +622,7 @@ export function FlowWorkspace({
 
       {playing && (
         <div className="fixed inset-0 z-50 flex flex-col bg-charcoal-950">
-          <div className="flex h-14 shrink-0 items-center justify-between gap-3 border-b border-charcoal-700 px-4">
+          <div className="flex min-h-14 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-charcoal-700 px-3 py-2 sm:px-4">
             <div className="flex min-w-0 items-center gap-3">
               <Button variant="ghost" size="sm" className="text-sand-100 hover:bg-charcoal-800 hover:text-sand-100" onClick={() => setPlaying(null)}>
                 Close

@@ -12,4 +12,7 @@ export const DEFAULT_EXCLUDE_PATTERNS: string[] = [
   "transcribe",
   "image",
   "dall-e",
+  "orpheus",
+  "playai",
+  "voice",
 ]

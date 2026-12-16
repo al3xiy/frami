@@ -1,6 +1,7 @@
 import { requireUser } from "@/lib/session"
 import { getLatestModelsFetch, getOrCreateAiSettings, getRoleAssignments, listModels } from "@/lib/ai/models"
-import { resolveBaseUrl } from "@/lib/ai/provider"
+import { hasApiKey as providerHasApiKey, resolveBaseUrl } from "@/lib/ai/provider"
+import { autoAssignBestModels } from "@/lib/ai/auto"
 import { ModelsSettings, type ModelRow, type SettingsRole } from "@/components/settings/ModelsSettings"
 
 export const metadata = { title: "AI models" }
@@ -8,11 +9,25 @@ export const metadata = { title: "AI models" }
 export default async function ModelsSettingsPage() {
   const user = await requireUser()
   const settings = await getOrCreateAiSettings(user.id)
-  const [modelRows, assignments, latestFetch] = await Promise.all([
-    listModels(user.id),
-    getRoleAssignments(user.id),
-    getLatestModelsFetch(user.id),
-  ])
+  let modelRows = await listModels(user.id)
+  let assignments = await getRoleAssignments(user.id)
+  let bootstrapError: string | null = null
+
+  // First run with an API key: fetch the live model list and auto-select the most capable models.
+  if (
+    providerHasApiKey() &&
+    (modelRows.filter((m) => m.active).length === 0 || assignments.generator.length === 0)
+  ) {
+    try {
+      const auto = await autoAssignBestModels(user.id, { force: false })
+      assignments = auto.assignments
+      modelRows = await listModels(user.id)
+    } catch (err) {
+      bootstrapError = err instanceof Error ? err.message : "Could not reach the AI provider yet."
+    }
+  }
+
+  const latestFetch = await getLatestModelsFetch(user.id)
 
   const models: ModelRow[] = modelRows.map((m) => ({
     id: m.id,
@@ -33,10 +48,11 @@ export default async function ModelsSettingsPage() {
         excludePatterns: settings.excludePatterns,
       }}
       defaultBaseUrl={resolveBaseUrl(null)}
-      hasApiKey={Boolean(process.env.AI_API_KEY)}
+      hasApiKey={providerHasApiKey()}
       initialModels={models}
       initialAssignments={assignments as SettingsRole}
       initialFetchedAt={latestFetch?.fetchedAt?.toISOString() ?? null}
+      initialProviderError={bootstrapError}
     />
   )
 }

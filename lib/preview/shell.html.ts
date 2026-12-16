@@ -33,6 +33,18 @@ export function buildPreviewShell(designSystem: DesignSystem, initialFidelity: F
   var root = document.getElementById("root");
   var tokens = document.getElementById("tokens");
   var screenCss = document.getElementById("screen-css");
+  var hasArtifactScripts = false;
+
+  function runScripts(container) {
+    var scripts = Array.prototype.slice.call(container.querySelectorAll("script"));
+    for (var i = 0; i < scripts.length; i++) {
+      var old = scripts[i];
+      var fresh = document.createElement("script");
+      if (old.type) fresh.type = old.type;
+      fresh.textContent = old.textContent || "";
+      old.parentNode.replaceChild(fresh, old);
+    }
+  }
 
   function post(msg) {
     try { window.parent.postMessage(msg, "*"); } catch (e) {}
@@ -44,7 +56,11 @@ export function buildPreviewShell(designSystem: DesignSystem, initialFidelity: F
     if (data.type === "render") {
       if (typeof data.tokensCss === "string") tokens.textContent = data.tokensCss;
       if (typeof data.css === "string") screenCss.textContent = data.css;
-      if (typeof data.html === "string") root.innerHTML = data.html;
+      if (typeof data.html === "string") {
+        root.innerHTML = data.html;
+        hasArtifactScripts = root.querySelector("script") !== null;
+        runScripts(root);
+      }
       if (data.fidelity === "wireframe" || data.fidelity === "hifi") root.setAttribute("data-fidelity", data.fidelity);
       if (data.previewTheme === "dark" || data.previewTheme === "light") root.setAttribute("data-preview-theme", data.previewTheme);
     } else if (data.type === "scrollToSection" && typeof data.id === "string") {
@@ -68,7 +84,7 @@ export function buildPreviewShell(designSystem: DesignSystem, initialFidelity: F
     var target = event.target instanceof Element ? event.target : null;
     if (!target) return;
     var link = target.closest("[data-link]");
-    if (link) {
+    if (link && !hasArtifactScripts) {
       event.preventDefault();
       post({ type: "navigate", slug: link.getAttribute("data-link") || "" });
       return;

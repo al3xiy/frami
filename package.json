@@ -15,7 +15,10 @@
     "test:e2e": "playwright test",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
-    "db:push": "drizzle-kit push"
+    "db:push": "drizzle-kit push",
+    "test:e2e:ui": "playwright test --ui",
+    "test:e2e:responsive": "playwright test tests/e2e/responsive.spec.ts",
+    "test:e2e:install": "playwright install chromium"
   },
   "dependencies": {
     "@ai-sdk/openai-compatible": "^3.0.105",

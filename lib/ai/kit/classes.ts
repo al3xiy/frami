@@ -1,6 +1,18 @@
 export type KitClassInfo = { name: string; description: string }
 
 export const KIT_CLASSES: KitClassInfo[] = [
+  { name: "mk-shell / mk-shell-sidebar / mk-shell-main / mk-app-topbar / mk-app-content", description: "Full application shell layout with sidebar, sticky top bar and content area; stacks responsively." },
+  { name: "mk-page-head / mk-actions", description: "Page title + supporting copy + right-aligned action buttons." },
+  { name: "mk-kpi-grid / mk-kpi / mk-kpi-label / mk-kpi-value / mk-kpi-trend / mk-chart", description: "Dashboard KPI cards, trend indicators and chart panels." },
+  { name: "mk-aside-layout / mk-summary-card / mk-summary-row / mk-summary-total", description: "Main content + sticky summary/helper sidebar; ideal for request forms." },
+  { name: "mk-form-grid / is-full", description: "Two-column responsive form field grid; .is-full spans both columns." },
+  { name: "mk-segmented / mk-segment / mk-chip", description: "Segmented control and filter chips with active states." },
+  { name: "mk-stepper / mk-step / mk-step-number / mk-step-line / is-active / is-done", description: "Progress stepper for wizards and onboarding." },
+  { name: "mk-bento / is-wide / is-half / is-full", description: "12-column bento layout for mixed-size feature/dashboard cards." },
+  { name: "mk-bg-grid / mk-bg-dots / mk-bg-glow / mk-tinted", description: "Atmospheric background and tinted surface helpers." },
+  { name: "mk-reveal / mk-reveal-scale", description: "Orchestrated entrance animation; set --mk-delay inline for stagger (reduced-motion safe)." },
+  { name: "mk-upload / mk-panel-head / mk-legend / mk-sidebar-brand / mk-sidebar-nav / mk-sidebar-user", description: "Upload zone, panel header row, chart legend, and refined sidebar pieces." },
+  { name: "mk-card-elevated / mk-hover-lift / mk-nav-sticky", description: "Elevated card, hover lift transition, and sticky blurred navigation bar." },
   { name: "mk-container", description: "Centered max-width 1200px content wrapper." },
   { name: "mk-section / mk-section-sm", description: "Vertical rhythm padding for page sections." },
   { name: "mk-stack / mk-stack-sm / mk-stack-lg", description: "Vertical flex layout with consistent gaps." },

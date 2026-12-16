@@ -5,6 +5,7 @@ import { getApiUser } from "@/lib/session"
 import { getOwnedProject } from "@/lib/access"
 import { buildExportZip } from "@/lib/export/export"
 import { generateTextWithFallback, friendlyAiError } from "@/lib/ai/fallback"
+import { ensureAutoConfigured } from "@/lib/ai/auto"
 import { buildSpecMessages } from "@/lib/ai/prompts"
 import { parseDesignSystem } from "@/lib/design/presets"
 import { scanSections } from "@/lib/html/sections"
@@ -63,6 +64,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ proj
       flows: flowsPayload,
     })
     try {
+      await ensureAutoConfigured(user.id)
       const result = await generateTextWithFallback({
         userId: user.id,
         role: "spec",

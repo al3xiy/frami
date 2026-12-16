@@ -24,6 +24,7 @@ function escapeHtml(s: string) {
   return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;")
 }
 
+/** Turn [data-link="slug"] into real relative links between exported .html files. */
 export function rewriteLinksForExport(html: string, knownSlugs: Set<string>): string {
   const $ = load(html, null, false)
   $("[data-link]").each((_i, el) => {
@@ -43,18 +44,24 @@ export function rewriteLinksForExport(html: string, knownSlugs: Set<string>): st
   return $.html()
 }
 
+/**
+ * Build a PURE, standalone HTML file for one mockup artifact:
+ * - full <!doctype html> document
+ * - all CSS inline (design tokens + Mockup Kit + screen CSS)
+ * - no external CSS/JS files, no build step, opens directly in a real browser
+ */
 export function buildStandaloneScreenHtml(
   project: ExportProject,
   screen: ExportScreen,
-  options?: { inlineShared?: boolean }
+  options?: { knownSlugs?: Set<string> }
 ): string {
   const ds = parseDesignSystem(project.designSystem)
-  const html = sanitizeScreenHtml(screen.html)
+  let html = sanitizeScreenHtml(screen.html)
+  if (options?.knownSlugs) {
+    html = rewriteLinksForExport(html, options.knownSlugs)
+  }
   const css = sanitizeScreenCss(screen.css)
-  const inlineShared = options?.inlineShared ?? true
-  const headStyles = inlineShared
-    ? `<style>${designSystemToCss(ds)}\n${KIT_CSS}\n${css}</style>`
-    : `<link rel="stylesheet" href="styles.css" />\n<style>${css}</style>`
+  const inlineStyles = `${designSystemToCss(ds)}\n${KIT_CSS}\n${css}`
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -64,7 +71,7 @@ export function buildStandaloneScreenHtml(
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link rel="stylesheet" href="${googleFontsHref(ds)}" />
-${headStyles}
+<style>${inlineStyles}</style>
 </head>
 <body data-fidelity="${escapeHtml(project.fidelity)}">
 ${html}
@@ -72,32 +79,27 @@ ${html}
 </html>`
 }
 
-export function buildExportZip(project: ExportProject, screens: ExportScreen[]): Uint8Array {
+export function buildIndexHtml(project: ExportProject, screens: ExportScreen[]): string {
   const ds = parseDesignSystem(project.designSystem)
-  const knownSlugs = new Set(screens.map((s) => s.slug))
-  const files: Record<string, Uint8Array> = {}
-
-  files["styles.css"] = strToU8(`${designSystemToCss(ds)}\n${KIT_CSS}`)
-  files["index.html"] = strToU8(`<!doctype html>
+  return `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>${escapeHtml(project.name)} — Screens</title>
+<title>${escapeHtml(project.name)} — HTML files</title>
 <link rel="stylesheet" href="${googleFontsHref(ds)}" />
-<link rel="stylesheet" href="styles.css" />
-<style>
-  body { padding: 56px 20px; }
-  .export-index { max-width: 860px; margin: 0 auto; }
-  .export-list { list-style: none; padding: 0; margin: 32px 0 0; display: grid; gap: 14px; }
-  .export-list a { display: flex; justify-content: space-between; gap: 16px; padding: 20px 24px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); color: var(--text); text-decoration: none; }
-  .export-list a:hover { border-color: var(--primary); }
+<style>${designSystemToCss(ds)}
+${KIT_CSS}
+.export-index { max-width: 860px; margin: 0 auto; padding: 56px 20px; }
+.export-list { list-style: none; padding: 0; margin: 32px 0 0; display: grid; gap: 14px; }
+.export-list a { display: flex; justify-content: space-between; gap: 16px; padding: 20px 24px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); color: var(--text); text-decoration: none; }
+.export-list a:hover { border-color: var(--primary); }
 </style>
 </head>
 <body data-fidelity="hifi">
 <main class="export-index">
   <span class="mk-overline">${escapeHtml(project.name)}</span>
-  <h1 style="font-size: clamp(2.2rem, 5vw, 3.4rem); margin-top: 8px">${escapeHtml(project.name)} screens</h1>
+  <h1 style="font-size: clamp(2.2rem, 5vw, 3.4rem); margin-top: 8px">${escapeHtml(project.name)} HTML files</h1>
   ${project.description ? `<p>${escapeHtml(project.description)}</p>` : ""}
   <ul class="export-list">
     ${screens
@@ -109,26 +111,23 @@ export function buildExportZip(project: ExportProject, screens: ExportScreen[]):
   </ul>
 </main>
 </body>
-</html>`)
+</html>`
+}
+
+/**
+ * Bundle pure standalone .html files (+ index.html). Every file is self-contained
+ * with inline CSS so any single downloaded file opens directly in a browser.
+ */
+export function buildExportZip(project: ExportProject, screens: ExportScreen[]): Uint8Array {
+  const knownSlugs = new Set(screens.map((s) => s.slug))
+  const files: Record<string, Uint8Array> = {}
+
+  files["index.html"] = strToU8(buildIndexHtml(project, screens))
 
   for (const screen of screens) {
-    const html = sanitizeScreenHtml(screen.html)
-    const css = sanitizeScreenCss(screen.css)
-    const linked = rewriteLinksForExport(html, knownSlugs)
-    files[`${screen.slug}.html`] = strToU8(`<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>${escapeHtml(screen.name)} — ${escapeHtml(project.name)}</title>
-<link rel="stylesheet" href="${googleFontsHref(ds)}" />
-<link rel="stylesheet" href="styles.css" />
-<style>${css}</style>
-</head>
-<body data-fidelity="${escapeHtml(project.fidelity)}">
-${linked}
-</body>
-</html>`)
+    files[`${screen.slug}.html`] = strToU8(
+      buildStandaloneScreenHtml(project, screen, { knownSlugs })
+    )
   }
 
   return zipSync(files, { level: 6 })

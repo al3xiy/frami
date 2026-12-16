@@ -1,7 +1,7 @@
 "use client"
 
 import { useMemo, useState } from "react"
-import { RiArrowDownLine, RiArrowUpLine, RiCloseLine, RiRefreshLine, RiSaveLine, RiSparklingLine } from "@remixicon/react"
+import { RiArrowDownLine, RiArrowUpLine, RiCloseLine, RiMagicLine, RiRefreshLine, RiSaveLine, RiSparklingLine } from "@remixicon/react"
 import { toast } from "sonner"
 import type { AiRole, ModelTestResult } from "@/lib/design/schema"
 import { AI_ROLES } from "@/lib/ai/roles"
@@ -47,6 +47,7 @@ export function ModelsSettings({
   initialModels,
   initialAssignments,
   initialFetchedAt,
+  initialProviderError,
 }: {
   initialSettings: { baseUrl: string | null; excludePatterns: string[] }
   defaultBaseUrl: string
@@ -54,6 +55,7 @@ export function ModelsSettings({
   initialModels: ModelRow[]
   initialAssignments: SettingsRole
   initialFetchedAt: string | null
+  initialProviderError?: string | null
 }) {
   const [baseUrl, setBaseUrl] = useState(initialSettings.baseUrl ?? "")
   const [excludeText, setExcludeText] = useState(initialSettings.excludePatterns.join("\n"))
@@ -62,7 +64,9 @@ export function ModelsSettings({
   const [assignments, setAssignments] = useState<SettingsRole>(initialAssignments)
   const [fetchedAt, setFetchedAt] = useState<string | null>(initialFetchedAt)
   const [refreshing, setRefreshing] = useState(false)
+  const [autoAssigning, setAutoAssigning] = useState(false)
   const [testingId, setTestingId] = useState<string | null>(null)
+  const [providerError, setProviderError] = useState<string | null>(initialProviderError ?? null)
 
   const activeModels = useMemo(() => models.filter((m) => m.active), [models])
   const generatorAssigned = assignments.generator.length > 0
@@ -110,11 +114,40 @@ export function ModelsSettings({
         }))
       )
       setFetchedAt(data.fetchedAt)
-      toast.success(`Found ${data.models.length} chat model${data.models.length === 1 ? "" : "s"}`)
+      setProviderError(null)
+      if (data.assignments) {
+        setAssignments(data.assignments as SettingsRole)
+      }
+      const autoSelected = data.assignments?.generator?.length > 0
+      toast.success(
+        `Found ${data.models.length} chat model${data.models.length === 1 ? "" : "s"}${autoSelected ? " · auto-selected the most capable ones" : ""}`
+      )
     } catch {
       toast.error("Network error while refreshing models.")
     } finally {
       setRefreshing(false)
+    }
+  }
+
+  async function autoAssignBest() {
+    setAutoAssigning(true)
+    try {
+      const res = await fetch("/api/models/auto-assign", { method: "POST" })
+      const data = await res.json()
+      if (!res.ok) {
+        toast.error(data.error || "Could not auto-assign models.")
+        return
+      }
+      setAssignments(data.assignments as SettingsRole)
+      if (Array.isArray(data.models)) {
+        setModels(data.models as ModelRow[])
+      }
+      setProviderError(null)
+      toast.success("Assigned the most capable active models from your live list")
+    } catch {
+      toast.error("Network error while auto-assigning models.")
+    } finally {
+      setAutoAssigning(false)
     }
   }
 
@@ -216,6 +249,16 @@ export function ModelsSettings({
         </div>
       )}
 
+      {providerError && (
+        <div className="mt-6 rounded-xl border border-amber-600/30 bg-amber-500/[0.06] px-5 py-4 text-[13px] text-foreground">
+          <strong className="font-medium">Provider bootstrap:</strong> {providerError} You can retry with{" "}
+          <button type="button" className="text-primary underline underline-offset-4" onClick={() => void refreshModels()}>
+            Refresh models
+          </button>
+          .
+        </div>
+      )}
+
       {showOnboarding && (
         <section className="mt-8 rounded-xl border border-primary/25 bg-primary/[0.04] p-6">
           <div className="flex items-start gap-3">
@@ -223,8 +266,9 @@ export function ModelsSettings({
             <div>
               <h2 className="font-display text-[24px] font-normal">Connect your provider</h2>
               <p className="mt-1 text-[13px] text-muted-foreground">
-                Refresh models, run the test, then pick a generator. Until a generator is assigned, screen
-                generation stays disabled.
+                Frami fetches the provider&apos;s live model list and auto-selects the most capable active models for
+                complex generation and edits. Use the toggles below to choose which models are allowed, or assign roles
+                manually — nothing is hardcoded.
               </p>
               <ol className="mt-4 grid gap-2 text-[13px] sm:grid-cols-4">
                 {[
@@ -312,7 +356,7 @@ export function ModelsSettings({
             <table className="w-full min-w-[760px] border-collapse text-left text-[13px]">
               <thead>
                 <tr className="border-b border-border text-[11px] tracking-[0.12em] text-muted-foreground uppercase">
-                  <th className="py-2.5 pr-4 font-normal">On</th>
+                  <th className="py-2.5 pr-4 font-normal">Use</th>
                   <th className="py-2.5 pr-4 font-normal">Model</th>
                   <th className="py-2.5 pr-4 font-normal">Context</th>
                   <th className="py-2.5 pr-4 font-normal">Last test</th>
@@ -379,11 +423,25 @@ export function ModelsSettings({
       </section>
 
       <section className="mt-8 rounded-xl border border-border bg-card p-6">
-        <h2 className="font-display text-[26px] font-normal">Role assignments</h2>
-        <p className="mt-1 text-[13px] text-muted-foreground">
-          Each role uses an ordered fallback chain. If a model is rate limited, errors out or returns malformed
-          output, Frami automatically tries the next one. Auxiliary roles fall back to the generator chain when empty.
-        </p>
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h2 className="font-display text-[26px] font-normal">Role assignments</h2>
+            <p className="mt-1 max-w-2xl text-[13px] text-muted-foreground">
+              The most capable active models are auto-assigned to complex jobs (generator, planner, spec), with the
+              other active models as ordered fallbacks. Toggle a model off in the table above to exclude it, or use
+              the selectors below to choose your own chain. Nothing is hardcoded — rankings come from the live model
+              list&apos;s metadata (context window, size, capability hints).
+            </p>
+          </div>
+          <Button
+            variant="outline"
+            onClick={() => void autoAssignBest()}
+            disabled={autoAssigning || !hasApiKey}
+          >
+            <RiMagicLine className="h-4 w-4" />
+            {autoAssigning ? "Assigning…" : "Auto-assign best models"}
+          </Button>
+        </div>
         <div className="mt-6 grid gap-6 lg:grid-cols-2">
           {AI_ROLES.map((role) => {
             const assigned = assignments[role.id]

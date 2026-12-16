@@ -1,6 +1,6 @@
 "use client"
 
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import { useRouter } from "next/navigation"
 import { useTheme } from "next-themes"
 import { toast } from "sonner"
@@ -27,6 +27,12 @@ export function AccountSettings({ user }: { user: { name: string; email: string 
   const [name, setName] = useState(user.name)
   const [saving, setSaving] = useState(false)
   const [deleting, setDeleting] = useState(false)
+  const [mounted, setMounted] = useState(false)
+
+  // eslint-disable-next-line react-hooks/set-state-in-effect -- hydration-safe theme indicator
+  useEffect(() => setMounted(true), [])
+  const isLight = mounted && resolvedTheme === "light"
+  const isDark = mounted && resolvedTheme === "dark"
 
   async function saveName(e: React.FormEvent) {
     e.preventDefault()
@@ -118,17 +124,17 @@ export function AccountSettings({ user }: { user: { name: string; email: string 
         </p>
         <div className="mt-4 flex gap-2">
           <Button
-            variant={resolvedTheme === "light" ? "default" : "outline"}
+            variant={isLight ? "default" : "outline"}
             onClick={() => setTheme("light")}
-            className={resolvedTheme === "light" ? "btn-electric" : ""}
+            className={isLight ? "btn-electric" : ""}
           >
             <RiSunLine className="h-4 w-4" />
             Light
           </Button>
           <Button
-            variant={resolvedTheme === "dark" ? "default" : "outline"}
+            variant={isDark ? "default" : "outline"}
             onClick={() => setTheme("dark")}
-            className={resolvedTheme === "dark" ? "btn-electric" : ""}
+            className={isDark ? "btn-electric" : ""}
           >
             <RiMoonLine className="h-4 w-4" />
             Dark

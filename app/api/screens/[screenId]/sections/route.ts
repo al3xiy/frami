@@ -50,6 +50,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ scr
     screenId,
     html: nextHtml,
     css: owned.screen.css,
+    spec: null,
     prompt,
     kind: "manual",
     model: null,
