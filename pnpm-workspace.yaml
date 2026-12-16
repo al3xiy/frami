@@ -4,3 +4,9 @@ allowBuilds:
   sharp: true
   unrs-resolver: true
   msw: false
+  esbuild: true
+  '@tailwindcss/oxide': true
+  '@swc/core': true
+  '@parcel/watcher': true
+  playwright: true
+  '@playwright/browser-chromium': true
